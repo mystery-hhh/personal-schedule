@@ -1,9 +1,13 @@
 package com.personal.schedule.ui.imports
 
 import android.net.Uri
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.JsResult
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -60,17 +64,29 @@ fun ImportScreen() {
     val navController = LocalNavController.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var pageError by remember { mutableStateOf("") }
+    var webInfo by remember { mutableStateOf("") }
+    var jsMessage by remember { mutableStateOf("") }
     val json = remember { Json { ignoreUnknownKeys = true } }
     val entryUrl = remember(state.settings.schoolUrl) {
-        if (state.settings.schoolUrl.isBlank()) {
+        val raw = state.settings.schoolUrl.trim()
+        if (raw.isBlank()) {
             ""
         } else {
-            Uri.parse(state.settings.schoolUrl).buildUpon()
-                .path("/")
-                .clearQuery()
-                .fragment(null)
-                .build()
-                .toString()
+            val uri = Uri.parse(raw)
+            val host = uri.host.orEmpty()
+            val origin = if (host.isBlank()) {
+                ""
+            } else {
+                buildString {
+                    append(uri.scheme ?: "http").append("://").append(host)
+                    if (uri.port != -1) append(":").append(uri.port)
+                }
+            }
+            when {
+                origin.isBlank() -> raw
+                uri.path?.contains("jsxsd") == true -> "$origin/jsxsd/"
+                else -> "$origin/"
+            }
         }
     }
     LaunchedEffect(state.imported) { if (state.imported) navController.popBackStack() }
@@ -110,6 +126,11 @@ fun ImportScreen() {
                 style = MaterialTheme.typography.bodySmall,
             )
             if (pageError.isNotBlank()) Text("页面提示：$pageError", color = MaterialTheme.colorScheme.error)
+            if (webInfo.isNotBlank()) Text(webInfo, style = MaterialTheme.typography.bodySmall)
+            if (jsMessage.isNotBlank()) Text("脚本提示：$jsMessage", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            if (webInfo.startsWith("页面空白")) {
+                OutlinedButton(onClick = { webView?.loadUrl(entryUrl) }) { Text("重新加载登录页") }
+            }
             if (state.importing) CircularProgressIndicator()
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
@@ -137,29 +158,65 @@ fun ImportScreen() {
                             settings.loadWithOverviewMode = true
                             settings.textZoom = 85
                             if (allowedHost != null) ScheduleCaptureScript.install(this, allowedHost, allowedOrigin)
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                                    if (newProgress < 100) webInfo = "加载中 $newProgress%"
+                                }
+
+                                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                                    val text = message.message()
+                                    if (text.isNotBlank()) jsMessage = text.take(160)
+                                    return true
+                                }
+
+                                override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+                                    jsMessage = message.take(160)
+                                    result.confirm()
+                                    return true
+                                }
+
+                                override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+                                    jsMessage = message.take(160)
+                                    result.confirm()
+                                    return true
+                                }
+                            }
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                    return request.url.scheme !in setOf("http", "https") ||
-                                        (allowedHost != null && !request.url.host.equals(allowedHost, ignoreCase = true))
+                                    return request.url.scheme !in setOf("http", "https")
                                 }
 
                                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                                     if (allowedHost != null) ScheduleCaptureScript.installNow(view, allowedHost)
+                                    webInfo = "加载中…"
                                 }
 
                                 override fun onPageFinished(view: WebView, url: String) {
                                     if (allowedHost != null) ScheduleCaptureScript.installNow(view, allowedHost)
-                                    view.evaluateJavascript("document.body ? document.body.innerText : ''") { encoded ->
+                                    view.evaluateJavascript("document.body ? document.body.innerText.slice(0, 4000) : ''") { encoded ->
                                         val body = runCatching { json.decodeFromString<String>(encoded) }.getOrNull()
-                                        if (!body.isNullOrBlank() && body.trimStart().startsWith("{")) {
-                                            val message = runCatching { org.json.JSONObject(body).optString("msgContent") }.getOrNull()
-                                            if (!message.isNullOrBlank()) pageError = "登录提示：$message"
+                                        when {
+                                            body.isNullOrBlank() -> webInfo = "页面空白：$url"
+                                            body.trimStart().startsWith("{") -> {
+                                                val message = runCatching { org.json.JSONObject(body).optString("msgContent") }.getOrNull()
+                                                if (!message.isNullOrBlank()) pageError = "登录提示：$message" else webInfo = "已加载：$url"
+                                            }
+                                            else -> webInfo = "已加载：$url"
                                         }
+                                    }
+                                    view.evaluateJavascript("(function(){var m=document.getElementById('showMsg');return m?m.innerText:'';})()") { msgEncoded ->
+                                        val msg = runCatching { json.decodeFromString<String>(msgEncoded) }.getOrNull()
+                                            ?.replace('\u00A0', ' ')?.trim().orEmpty()
+                                        if (msg.isNotBlank() && msg != "请先登录系统") pageError = "登录提示：$msg"
                                     }
                                 }
 
+                                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                                    if (request.isForMainFrame) pageError = "HTTP ${errorResponse.statusCode}：${request.url}"
+                                }
+
                                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                    if (request.isForMainFrame) pageError = error.description.toString()
+                                    if (request.isForMainFrame) pageError = "加载失败：${error.description}"
                                 }
                             }
                             loadUrl(entryUrl)
