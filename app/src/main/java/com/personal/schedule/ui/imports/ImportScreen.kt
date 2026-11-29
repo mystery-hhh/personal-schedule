@@ -1,6 +1,7 @@
 package com.personal.schedule.ui.imports
 
 import android.net.Uri
+import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -74,12 +75,22 @@ fun ImportScreen() {
             MessageScreen("请先设置学校教务系统网址", "在设置页填写官网地址后，再回来登录并导入课程")
             return@Scaffold
         }
+        val entryUrl = remember(state.settings.schoolUrl) {
+            Uri.parse(state.settings.schoolUrl).buildUpon()
+                .path("/")
+                .clearQuery()
+                .fragment(null)
+                .build()
+                .toString()
+        }
         Column(Modifier.fillMaxSize().padding(padding).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("请手动登录并打开课程表页面，然后点击“捕获课程”。登录信息仅保留在 WebView 中。", style = MaterialTheme.typography.bodySmall)
             AndroidView(
                 modifier = Modifier.fillMaxWidth().height(330.dp),
                 factory = { factoryContext ->
                     WebView(factoryContext).apply {
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         val schoolUri = Uri.parse(state.settings.schoolUrl)
                         val allowedHost = schoolUri.host
                         val allowedOrigin = buildString {
@@ -110,12 +121,13 @@ fun ImportScreen() {
                                 if (request.isForMainFrame) pageError = error.description.toString()
                             }
                         }
-                        loadUrl(state.settings.schoolUrl)
+                        loadUrl(entryUrl)
                         webView = this
                     }
                 },
             )
             if (pageError.isNotBlank()) Text("页面提示：$pageError", color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = { webView?.loadUrl(entryUrl) }, modifier = Modifier.fillMaxWidth()) { Text("重新打开登录页") }
             Button(
                 onClick = {
                     webView?.evaluateJavascript(ScheduleCaptureScript.DRAIN) { encoded ->
