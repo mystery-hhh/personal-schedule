@@ -43,6 +43,13 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
