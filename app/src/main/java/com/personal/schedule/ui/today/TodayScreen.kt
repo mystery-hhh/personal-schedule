@@ -71,7 +71,7 @@ fun TodayScreen() {
                     }
                 }
                 items(state.courses, key = { "${it.course.id}-${it.date}" }) { occurrence ->
-                    CourseCard(occurrence.course) { navController.navigate(Routes.detail(occurrence.course.id)) }
+                    CourseCard(course = occurrence.course, onClick = { navController.navigate(Routes.detail(occurrence.course.id)) })
                 }
                 item { Column(Modifier.padding(100.dp)) {} }
             }

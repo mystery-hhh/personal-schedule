@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.compose.currentBackStackEntryAsState
 import com.personal.schedule.ScheduleApplication
 import com.personal.schedule.data.db.entity.Course
 import com.personal.schedule.data.import.ScheduleParser
@@ -84,7 +85,7 @@ fun CourseDetailScreen() {
     val context = LocalContext.current
     val application = context.applicationContext as ScheduleApplication
     val navController = LocalNavController.current
-    val entry by androidx.navigation.compose.currentBackStackEntryAsState()
+    val entry by currentBackStackEntryAsState()
     val id = entry?.arguments?.getLong("courseId") ?: 0L
     val vm: CourseDetailViewModel = viewModel(key = "course-$id", factory = viewModelFactory { initializer { CourseDetailViewModel(application.container, id) } })
     val state by vm.state.collectAsStateWithLifecycle()

@@ -20,7 +20,7 @@ data class ImportUiState(
     val error: String? = null,
 )
 
-class ImportViewModel(container: AppContainer) : ViewModel() {
+class ImportViewModel(private val container: AppContainer) : ViewModel() {
     private val repository = ScheduleImportRepository(container.courseRepository)
     private val _state = MutableStateFlow(ImportUiState())
     val state = _state.asStateFlow()

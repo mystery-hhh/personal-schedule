@@ -1,6 +1,7 @@
 package com.personal.schedule
 
 import android.app.Application
+import com.personal.schedule.data.AppContainer
 import com.personal.schedule.reminder.ReminderWorkScheduler
 
 class ScheduleApplication : Application() {

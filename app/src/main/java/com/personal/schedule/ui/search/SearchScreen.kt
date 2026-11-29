@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -41,11 +39,11 @@ fun SearchScreen() {
     Scaffold(topBar = { TopAppBar(title = { Text("搜索课程") }) }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                OutlinedTextField(value = query, onValueChange = vm.query::value, label = { Text("课程名或教师") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = query, onValueChange = { vm.query.value = it }, label = { Text("课程名或教师") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
             if (query.isNotBlank() && results.isEmpty()) item { MessageScreen("没有匹配课程") }
             items(results, key = { it.id }) { course ->
-                CourseCard(course) { navController.navigate(Routes.detail(course.id)) }
+                CourseCard(course = course, onClick = { navController.navigate(Routes.detail(course.id)) })
             }
         }
     }
