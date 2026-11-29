@@ -128,6 +128,7 @@ fun ImportScreen() {
                                 if (schoolUri.port != -1) append(":").append(schoolUri.port)
                             }
                             settings.javaScriptEnabled = true
+                            settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
@@ -148,6 +149,13 @@ fun ImportScreen() {
 
                                 override fun onPageFinished(view: WebView, url: String) {
                                     if (allowedHost != null) ScheduleCaptureScript.installNow(view, allowedHost)
+                                    view.evaluateJavascript("document.body ? document.body.innerText : ''") { encoded ->
+                                        val body = runCatching { json.decodeFromString<String>(encoded) }.getOrNull()
+                                        if (!body.isNullOrBlank() && body.trimStart().startsWith("{")) {
+                                            val message = runCatching { org.json.JSONObject(body).optString("msgContent") }.getOrNull()
+                                            if (!message.isNullOrBlank()) pageError = "登录提示：$message"
+                                        }
+                                    }
                                 }
 
                                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {

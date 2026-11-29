@@ -8,6 +8,7 @@ object ScheduleCaptureScript {
     private val script = """
         (function () {
           if (location.hostname !== '__SCHOOL_HOST__') return;
+          window.login = window.login || function () {};
           if (window.__personalScheduleCaptureInstalled) return;
           window.__personalScheduleCaptureInstalled = true;
           var entries = [];
