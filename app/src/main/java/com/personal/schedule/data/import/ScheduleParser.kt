@@ -3,6 +3,7 @@ package com.personal.schedule.data.import
 import com.personal.schedule.data.db.entity.Course
 import com.personal.schedule.data.settings.TermSettings
 import com.personal.schedule.data.settings.withConfiguredTimes
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -56,7 +57,7 @@ object ScheduleParser {
         val sectionText = text(obj, startSectionKeys)
         val start = number(obj, startSectionKeys)?.toInt() ?: sectionText?.let(::firstInt)
         val end = number(obj, endSectionKeys)?.toInt() ?: sectionText?.let(::lastInt) ?: start
-        if (start == null || start !in 1..20 || end !in start..20) return null
+        if (start == null || start !in 1..20 || end == null || end !in start..20) return null
         val weeks = parseWeeks(text(obj, weekKeys)) ?: return null
         val teacher = text(obj, teacherKeys).orEmpty()
         val location = text(obj, locationKeys).orEmpty()

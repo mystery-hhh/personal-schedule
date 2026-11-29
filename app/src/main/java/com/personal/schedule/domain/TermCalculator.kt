@@ -23,7 +23,7 @@ object TermCalculator {
     fun weekForDate(date: LocalDate, settings: TermSettings): Int {
         val days = ChronoUnit.DAYS.between(settings.firstWeekMonday, date)
         if (days < 0) return 0
-        return (days / 7 + 1).coerceAtMost(settings.totalWeeks + 1)
+        return (days / 7 + 1).toInt().coerceAtMost(settings.totalWeeks + 1)
     }
 
     fun isCourseInWeek(course: Course, week: Int): Boolean =

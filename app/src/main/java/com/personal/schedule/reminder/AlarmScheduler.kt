@@ -25,7 +25,10 @@ class AlarmScheduler(val context: Context) {
         )
         val canUseExact = Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms()
         if (canUseExact) {
-            alarmManager.setAlarmClock(record.triggerAtMillis, showIntent(context), pendingIntent)
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(record.triggerAtMillis, showIntent(context)),
+                pendingIntent,
+            )
         } else {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, record.triggerAtMillis, pendingIntent)
         }

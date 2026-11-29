@@ -85,7 +85,7 @@ fun CourseDetailScreen() {
     val context = LocalContext.current
     val application = context.applicationContext as ScheduleApplication
     val navController = LocalNavController.current
-    val entry by currentBackStackEntryAsState()
+    val entry by navController.currentBackStackEntryAsState()
     val id = entry?.arguments?.getLong("courseId") ?: 0L
     val vm: CourseDetailViewModel = viewModel(key = "course-$id", factory = viewModelFactory { initializer { CourseDetailViewModel(application.container, id) } })
     val state by vm.state.collectAsStateWithLifecycle()
