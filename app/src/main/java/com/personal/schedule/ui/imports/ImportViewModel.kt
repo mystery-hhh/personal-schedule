@@ -37,6 +37,10 @@ class ImportViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = _state.value.copy(error = message)
     }
 
+    fun clearResult() {
+        _state.value = _state.value.copy(result = null, error = null)
+    }
+
     fun commit() {
         val courses = _state.value.result?.courses.orEmpty()
         if (courses.isEmpty() || _state.value.result?.complete == false) return

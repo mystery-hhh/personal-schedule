@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,21 +61,10 @@ fun ImportScreen() {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var pageError by remember { mutableStateOf("") }
     val json = remember { Json { ignoreUnknownKeys = true } }
-    LaunchedEffect(state.imported) { if (state.imported) navController.popBackStack() }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("官网导入") },
-                navigationIcon = { IconButton(onClick = navController::popBackStack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-            )
-        },
-    ) { padding ->
+    val entryUrl = remember(state.settings.schoolUrl) {
         if (state.settings.schoolUrl.isBlank()) {
-            MessageScreen("请先设置学校教务系统网址", "在设置页填写官网地址后，再回来登录并导入课程")
-            return@Scaffold
-        }
-        val entryUrl = remember(state.settings.schoolUrl) {
+            ""
+        } else {
             Uri.parse(state.settings.schoolUrl).buildUpon()
                 .path("/")
                 .clearQuery()
@@ -83,80 +72,122 @@ fun ImportScreen() {
                 .build()
                 .toString()
         }
-        Column(Modifier.fillMaxSize().padding(padding).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("请手动登录并打开课程表页面，然后点击“捕获课程”。登录信息仅保留在 WebView 中。", style = MaterialTheme.typography.bodySmall)
-            AndroidView(
-                modifier = Modifier.fillMaxWidth().height(330.dp),
-                factory = { factoryContext ->
-                    WebView(factoryContext).apply {
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        val schoolUri = Uri.parse(state.settings.schoolUrl)
-                        val allowedHost = schoolUri.host
-                        val allowedOrigin = buildString {
-                            append(schoolUri.scheme).append("://").append(allowedHost)
-                            if (schoolUri.port != -1) append(":").append(schoolUri.port)
-                        }
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = false
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        if (allowedHost != null) ScheduleCaptureScript.install(this, allowedHost, allowedOrigin)
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                return request.url.scheme !in setOf("http", "https") ||
-                                    (allowedHost != null && !request.url.host.equals(allowedHost, ignoreCase = true))
-                            }
+    }
+    LaunchedEffect(state.imported) { if (state.imported) navController.popBackStack() }
 
-                            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                                if (allowedHost != null) ScheduleCaptureScript.installNow(view, allowedHost)
-                            }
+    fun captureCourses() {
+        webView?.evaluateJavascript(ScheduleCaptureScript.DRAIN) { encoded ->
+            runCatching {
+                val raw = json.decodeFromString<String>(encoded)
+                val capture = json.decodeFromString<CaptureResult>(raw)
+                vm.preview(capture)
+            }.onFailure { vm.error("无法解析页面数据：${it.message}") }
+        } ?: vm.error("WebView 尚未就绪")
+    }
 
-                            override fun onPageFinished(view: WebView, url: String) {
-                                if (allowedHost != null) ScheduleCaptureScript.installNow(view, allowedHost)
-                            }
-
-                            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                if (request.isForMainFrame) pageError = error.description.toString()
-                            }
-                        }
-                        loadUrl(entryUrl)
-                        webView = this
-                    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("官网导入") },
+                navigationIcon = { IconButton(onClick = navController::popBackStack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
+                actions = {
+                    TextButton(onClick = { if (entryUrl.isNotBlank()) webView?.loadUrl(entryUrl) }) { Text("登录页") }
+                    TextButton(onClick = ::captureCourses) { Text("捕获") }
                 },
             )
+        },
+    ) { padding ->
+        if (state.settings.schoolUrl.isBlank()) {
+            MessageScreen("请先设置学校教务系统网址", "在设置页填写官网地址后，再回来登录并导入课程")
+            return@Scaffold
+        }
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "请先登录，再打开课程表页面。登录信息仅保留在 WebView 中。",
+                style = MaterialTheme.typography.bodySmall,
+            )
             if (pageError.isNotBlank()) Text("页面提示：$pageError", color = MaterialTheme.colorScheme.error)
-            OutlinedButton(onClick = { webView?.loadUrl(entryUrl) }, modifier = Modifier.fillMaxWidth()) { Text("重新打开登录页") }
-            Button(
-                onClick = {
-                    webView?.evaluateJavascript(ScheduleCaptureScript.DRAIN) { encoded ->
-                        runCatching {
-                            val raw = json.decodeFromString<String>(encoded)
-                            val capture = json.decodeFromString<CaptureResult>(raw)
-                            vm.preview(capture)
-                        }.onFailure { vm.error("无法解析页面数据：${it.message}") }
-                    } ?: vm.error("WebView 尚未就绪")
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("捕获课程") }
             if (state.importing) CircularProgressIndicator()
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            state.result?.let { result ->
+
+            val result = state.result
+            if (result == null) {
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    factory = { factoryContext ->
+                        WebView(factoryContext).apply {
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            val schoolUri = Uri.parse(state.settings.schoolUrl)
+                            val allowedHost = schoolUri.host
+                            val allowedOrigin = buildString {
+                                append(schoolUri.scheme).append("://").append(allowedHost)
+                                if (schoolUri.port != -1) append(":").append(schoolUri.port)
+                            }
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.textZoom = 85
+                            if (allowedHost != null) ScheduleCaptureScript.install(this, allowedHost, allowedOrigin)
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    return request.url.scheme !in setOf("http", "https") ||
+                                        (allowedHost != null && !request.url.host.equals(allowedHost, ignoreCase = true))
+                                }
+
+                                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                    if (allowedHost != null) ScheduleCaptureScript.installNow(view, allowedHost)
+                                }
+
+                                override fun onPageFinished(view: WebView, url: String) {
+                                    if (allowedHost != null) ScheduleCaptureScript.installNow(view, allowedHost)
+                                }
+
+                                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                    if (request.isForMainFrame) pageError = error.description.toString()
+                                }
+                            }
+                            loadUrl(entryUrl)
+                            webView = this
+                        }
+                    },
+                )
+            } else {
                 Text("识别到 ${result.courses.size} 门课程", style = MaterialTheme.typography.titleMedium)
                 result.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(result.courses, key = { it.sourceKey }) { course ->
-                        Card { Column(Modifier.padding(12.dp)) {
-                            Text(course.name, style = MaterialTheme.typography.titleSmall)
-                            Text("周${"一二三四五六日"[course.dayOfWeek - 1]} · ${course.startSection}-${course.endSection}节")
-                            Text("${course.teacher.ifBlank { "教师待定" }} · ${course.location.ifBlank { "教室待定" }}")
-                            Text("第 ${course.weeks.joinToString(",")} 周")
-                        } }
+                        Card {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(course.name, style = MaterialTheme.typography.titleSmall)
+                                Text("周${"一二三四五六日"[course.dayOfWeek - 1]} · ${course.startSection}-${course.endSection}节")
+                                Text("${course.teacher.ifBlank { "教师待定" }} · ${course.location.ifBlank { "教室待定" }}")
+                                Text("第 ${course.weeks.joinToString(",")} 周")
+                            }
+                        }
                     }
                 }
-                Button(onClick = vm::commit, enabled = result.courses.isNotEmpty() && result.complete, modifier = Modifier.fillMaxWidth()) { Text("确认导入整学期") }
-                OutlinedButton(onClick = { webView?.reload() }, modifier = Modifier.fillMaxWidth()) { Text("刷新页面后重新捕获") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            vm.clearResult()
+                            webView?.loadUrl(entryUrl)
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("重新捕获") }
+                    Button(
+                        onClick = vm::commit,
+                        enabled = result.courses.isNotEmpty() && result.complete,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("确认导入") }
+                }
             }
         }
     }
