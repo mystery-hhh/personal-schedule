@@ -40,9 +40,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.personal.schedule.ScheduleApplication
-import com.personal.schedule.ui.navigation.Routes
 import com.personal.schedule.data.settings.TermSettings
+import com.personal.schedule.domain.TermCalculator
 import com.personal.schedule.ui.navigation.LocalNavController
+import com.personal.schedule.ui.navigation.Routes
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,10 +65,16 @@ fun SettingsScreen() {
     }
     var message by remember { mutableStateOf("") }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> message = if (granted) "通知权限已开启" else "通知权限未开启，无法显示提醒" }
-    LaunchedEffect(saved) { if (saved) message = "设置已保存" }
+    LaunchedEffect(saved) { if (saved > 0) message = "设置已保存" }
+    val currentWeek = TermCalculator.weekForDate(LocalDate.now(), state)
 
     Scaffold(topBar = { TopAppBar(title = { Text("设置") }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                if (currentWeek in 1..state.totalWeeks) "今天：${LocalDate.now()} · 第 $currentWeek 周"
+                else "今天：${LocalDate.now()} · 当前不在教学周内",
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            )
             SettingsField("第一周周一（yyyy-MM-dd）", firstDate) { firstDate = it }
             SettingsField("总周数", totalWeeks) { totalWeeks = it }
             SettingsField("提前提醒分钟数", reminderMinutes) { reminderMinutes = it }

@@ -10,6 +10,7 @@ import com.personal.schedule.domain.TermCalculator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
 
@@ -22,13 +23,22 @@ data class WeekUiState(
 
 class WeekViewModel(container: AppContainer) : ViewModel() {
     val selectedWeek = MutableStateFlow<Int?>(null)
-    val state = combine(container.courseRepository.observeAll(), container.settingsRepository.settings, selectedWeek) { courses, settings, requestedWeek ->
-        val current = TermCalculator.weekForDate(LocalDate.now(), settings).takeIf { it in 1..settings.totalWeeks } ?: 1
+    private var previousFirstWeekMonday: LocalDate? = null
+    private var previousTotalWeeks: Int? = null
+    private val settings = container.settingsRepository.settings.onEach { updated ->
+        val termChanged = previousFirstWeekMonday != null && previousFirstWeekMonday != updated.firstWeekMonday
+        val weeksChanged = previousTotalWeeks != null && previousTotalWeeks != updated.totalWeeks
+        if (termChanged || weeksChanged) selectedWeek.value = null
+        previousFirstWeekMonday = updated.firstWeekMonday
+        previousTotalWeeks = updated.totalWeeks
+    }
+    val state = combine(container.courseRepository.observeAll(), settings, selectedWeek) { courses, termSettings, requestedWeek ->
+        val current = TermCalculator.weekForDate(LocalDate.now(), termSettings).takeIf { it in 1..termSettings.totalWeeks } ?: 1
         val week = requestedWeek ?: current
         WeekUiState(
-            settings = settings,
+            settings = termSettings,
             week = week,
-            courses = courses.map { it.withConfiguredTimes(settings) }.filter { TermCalculator.isCourseInWeek(it, week) },
+            courses = courses.map { it.withConfiguredTimes(termSettings) }.filter { TermCalculator.isCourseInWeek(it, week) },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WeekUiState())
 }

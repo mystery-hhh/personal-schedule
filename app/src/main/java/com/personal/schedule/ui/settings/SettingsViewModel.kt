@@ -12,14 +12,14 @@ import kotlinx.coroutines.launch
 
 class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     val state = container.settingsRepository.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TermSettings())
-    private val _saved = MutableStateFlow(false)
+    private val _saved = MutableStateFlow(0)
     val saved = _saved.asStateFlow()
 
     fun save(settings: TermSettings) {
         viewModelScope.launch {
             container.settingsRepository.save(settings)
             container.refreshReminders()
-            _saved.value = true
+            _saved.value += 1
         }
     }
 }

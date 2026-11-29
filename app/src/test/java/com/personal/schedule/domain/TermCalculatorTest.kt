@@ -18,6 +18,14 @@ class TermCalculatorTest {
     }
 
     @Test
+    fun `changing first Monday changes the calculated week`() {
+        val date = LocalDate.of(2026, 3, 2)
+        val laterTerm = settings.copy(firstWeekMonday = LocalDate.of(2026, 3, 2))
+        assertEquals(2, TermCalculator.weekForDate(date, settings))
+        assertEquals(1, TermCalculator.weekForDate(date, laterTerm))
+    }
+
+    @Test
     fun `dates before term and after term have no current week`() {
         assertEquals(0, TermCalculator.weekForDate(LocalDate.of(2026, 2, 22), settings))
         assertEquals(21, TermCalculator.weekForDate(LocalDate.of(2026, 7, 13), settings))
