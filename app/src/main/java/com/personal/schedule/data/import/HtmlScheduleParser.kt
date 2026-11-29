@@ -95,7 +95,8 @@ object HtmlScheduleParser {
             val weekIndex = (cursor until lines.size).firstOrNull { hasWeekSection(lines[it]) } ?: break
             val line = lines[weekIndex]
             val fullMatch = findWeekSection(line)
-            val match = fullMatch ?: plainWeekPattern.matchEntire(line.trim()) ?: run {
+            val match = fullMatch ?: plainWeekPattern.matchEntire(line.trim())
+            if (match == null) {
                 cursor = weekIndex + 1
                 continue
             }
@@ -127,7 +128,7 @@ object HtmlScheduleParser {
                 ?: fullMatch?.groupValues?.get(6)?.toIntOrNull()
                 ?: rowEnd
                 ?: start
-            if (start == null || start !in 1..20 || end !in start..20) {
+            if (start == null || end == null || start !in 1..20 || end !in start..20) {
                 cursor = weekIndex + 1
                 continue
             }
