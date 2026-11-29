@@ -113,22 +113,75 @@ object ScheduleCaptureScript {
 
     const val CAPTURE = """
         (function () {
-          return JSON.stringify({
-            responses: window.__personalScheduleCaptureInstalled ? window.__personalScheduleCaptureEntries || [] : [],
-            html: document.documentElement ? document.documentElement.outerHTML : '',
-            url: location.href
-          });
+          var pages = [];
+          var responses = [];
+          var seen = [];
+          function collect(win, depth) {
+            if (!win || depth > 5) return;
+            var doc = win.document;
+            var url = '';
+            var html = '';
+            try { url = doc.location.href; } catch (error) {}
+            try { html = doc.documentElement ? doc.documentElement.outerHTML : ''; } catch (error) {}
+            pages.push({url: url, html: html});
+            try {
+              if (win.__personalScheduleCaptureEntries) responses = responses.concat(win.__personalScheduleCaptureEntries);
+            } catch (error) {}
+            try {
+              var frames = win.frames || [];
+              for (var i = 0; i < frames.length; i++) {
+                var frame = frames[i];
+                var frameUrl = '';
+                try { frameUrl = frame.location.href; } catch (error) {}
+                if (frameUrl && seen.indexOf(frameUrl) >= 0) continue;
+                if (frameUrl) seen.push(frameUrl);
+                collect(frame, depth + 1);
+              }
+            } catch (error) {}
+          }
+          collect(window, 0);
+          var htmlParts = [];
+          for (var j = 0; j < pages.length; j++) {
+            htmlParts.push('<!-- frame ' + (j + 1) + ': ' + pages[j].url + ' -->\n' + pages[j].html);
+          }
+          return JSON.stringify({responses: responses, html: htmlParts.join('\n'), url: location.href});
         })()
     """
 
     const val DRAIN = """
         (function () {
-          var result = JSON.stringify({
-            responses: window.__personalScheduleDrainCapture ? window.__personalScheduleDrainCapture() : [],
-            html: document.documentElement ? document.documentElement.outerHTML : '',
-            url: location.href
-          });
-          return result;
+          var pages = [];
+          var responses = [];
+          var seen = [];
+          function collect(win, depth) {
+            if (!win || depth > 5) return;
+            var doc = win.document;
+            var url = '';
+            var html = '';
+            try { url = doc.location.href; } catch (error) {}
+            try { html = doc.documentElement ? doc.documentElement.outerHTML : ''; } catch (error) {}
+            pages.push({url: url, html: html});
+            try {
+              if (typeof win.__personalScheduleDrainCapture === 'function') responses = responses.concat(win.__personalScheduleDrainCapture());
+            } catch (error) {}
+            try {
+              var frames = win.frames || [];
+              for (var i = 0; i < frames.length; i++) {
+                var frame = frames[i];
+                var frameUrl = '';
+                try { frameUrl = frame.location.href; } catch (error) {}
+                if (frameUrl && seen.indexOf(frameUrl) >= 0) continue;
+                if (frameUrl) seen.push(frameUrl);
+                collect(frame, depth + 1);
+              }
+            } catch (error) {}
+          }
+          collect(window, 0);
+          var htmlParts = [];
+          for (var j = 0; j < pages.length; j++) {
+            htmlParts.push('<!-- frame ' + (j + 1) + ': ' + pages[j].url + ' -->\n' + pages[j].html);
+          }
+          return JSON.stringify({responses: responses, html: htmlParts.join('\n'), url: location.href});
         })()
     """
 

@@ -213,6 +213,7 @@ fun ImportScreen() {
 
                                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                                     if (allowedHost != null) ScheduleCaptureScript.installNow(view, allowedHost)
+                                    pageError = ""
                                     webInfo = "加载中…"
                                 }
 
