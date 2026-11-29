@@ -106,6 +106,7 @@ fun ImportScreen() {
     }
 
     fun openCoursePage() {
+        vm.clearResult()
         val view = webView
         if (view == null) {
             vm.error("WebView 尚未就绪")
