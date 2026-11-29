@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true" includeSubdomains="false">
-        <domain>61.182.88.214</domain>
+        <domain tools:ignore="NetworkSecurityConfig">61.182.88.214</domain>
     </domain-config>
 </network-security-config>
