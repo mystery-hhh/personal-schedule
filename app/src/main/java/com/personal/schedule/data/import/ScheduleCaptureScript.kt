@@ -1,0 +1,112 @@
+package com.personal.schedule.data.import
+
+import android.webkit.WebView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+
+object ScheduleCaptureScript {
+    private val script = """
+        (function () {
+          if (location.hostname !== '__SCHOOL_HOST__') return;
+          if (window.__personalScheduleCaptureInstalled) return;
+          window.__personalScheduleCaptureInstalled = true;
+          var entries = [];
+          var maxEntries = 20;
+          var maxBodyLength = 1000000;
+          var ttl = 300000;
+          Object.defineProperty(window, '__personalScheduleCaptureEntries', {
+            get: function () { return entries; },
+            configurable: false
+          });
+          window.__personalScheduleDrainCapture = function () {
+            var result = entries.slice();
+            entries = [];
+            return result;
+          };
+
+          function remember(url, type, status, body) {
+            if (!type || type.toLowerCase().indexOf('json') < 0 || typeof body !== 'string') return;
+            if (body.length > maxBodyLength) body = body.slice(0, maxBodyLength);
+            entries.push({url: String(url), contentType: String(type), status: status, body: body, sequence: Date.now()});
+            entries = entries.filter(function (entry) { return Date.now() - entry.sequence < ttl; }).slice(-maxEntries);
+          }
+
+          if (!window.fetch || !window.fetch.__personalScheduleWrapped) {
+            var originalFetch = window.fetch;
+            var wrappedFetch = function () {
+              var args = arguments;
+              return originalFetch.apply(this, args).then(function (response) {
+                try {
+                  var copy = response.clone();
+                  var type = response.headers.get('content-type') || '';
+                  if (type.toLowerCase().indexOf('json') >= 0) {
+                    copy.text().then(function (body) {
+                      var request = args[0];
+                      var url = typeof request === 'string' ? request : (request && request.url) || '';
+                      if (new URL(url, location.href).origin === location.origin) remember(url, type, response.status, body);
+                    }).catch(function () {});
+                  }
+                } catch (error) {}
+                return response;
+              });
+            };
+            wrappedFetch.__personalScheduleWrapped = true;
+            window.fetch = wrappedFetch;
+          }
+
+          var originalOpen = XMLHttpRequest.prototype.open;
+          var originalSend = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.open = function () {
+            this.__personalScheduleUrl = arguments[1];
+            return originalOpen.apply(this, arguments);
+          };
+          XMLHttpRequest.prototype.send = function () {
+            var xhr = this;
+            xhr.addEventListener('loadend', function () {
+              try {
+                var type = xhr.getResponseHeader('content-type') || '';
+                var url = new URL(xhr.__personalScheduleUrl || '', location.href);
+                if (url.origin === location.origin && type.toLowerCase().indexOf('json') >= 0) {
+                  remember(url.href, type, xhr.status, xhr.responseText);
+                }
+              } catch (error) {}
+            });
+            return originalSend.apply(this, arguments);
+          };
+        })();
+    """.trimIndent()
+
+    fun install(webView: WebView, schoolHost: String, allowedOrigin: String) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(webView, scriptForHost(schoolHost), setOf(allowedOrigin))
+        }
+    }
+
+    fun installNow(webView: WebView, schoolHost: String) {
+        webView.evaluateJavascript(scriptForHost(schoolHost), null)
+    }
+
+    private fun scriptForHost(schoolHost: String): String =
+        script.replace("__SCHOOL_HOST__", schoolHost.replace("'", "").replace("\\", ""))
+
+    const val CAPTURE = """
+        (function () {
+          return JSON.stringify({
+            responses: window.__personalScheduleCaptureInstalled ? window.__personalScheduleCaptureEntries || [] : [],
+            html: document.documentElement ? document.documentElement.outerHTML : '',
+            url: location.href
+          });
+        })()
+    """
+
+    const val DRAIN = """
+        (function () {
+          var result = JSON.stringify({
+            responses: window.__personalScheduleDrainCapture ? window.__personalScheduleDrainCapture() : [],
+            html: document.documentElement ? document.documentElement.outerHTML : '',
+            url: location.href
+          });
+          return result;
+        })()
+    """
+}

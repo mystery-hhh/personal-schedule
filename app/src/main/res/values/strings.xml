@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">我的课程表</string>
+    <string name="notification_channel_name">课前提醒</string>
+    <string name="notification_channel_description">在上课前提醒课程、教师和教室</string>
+</resources>
