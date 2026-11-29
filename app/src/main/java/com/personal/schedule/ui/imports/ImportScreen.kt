@@ -52,7 +52,11 @@ import com.personal.schedule.data.import.CaptureResult
 import com.personal.schedule.data.import.ScheduleCaptureScript
 import com.personal.schedule.ui.MessageScreen
 import com.personal.schedule.ui.navigation.LocalNavController
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+
+@Serializable
+private data class CourseLink(val text: String, val href: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,6 +105,25 @@ fun ImportScreen() {
         } ?: vm.error("WebView 尚未就绪")
     }
 
+    fun openCoursePage() {
+        val view = webView
+        if (view == null) {
+            vm.error("WebView 尚未就绪")
+            return
+        }
+        view.evaluateJavascript(ScheduleCaptureScript.FIND_COURSE_LINKS) { encoded ->
+            val links = runCatching { json.decodeFromString<List<CourseLink>>(encoded) }.getOrDefault(emptyList())
+            val link = links.firstOrNull()
+            if (link != null) {
+                webInfo = "正在打开：${link.text}"
+                jsMessage = ""
+                view.loadUrl(link.href)
+            } else {
+                jsMessage = "未找到课表菜单，请在网页中手动打开“课程表/我的课表”"
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -108,6 +131,7 @@ fun ImportScreen() {
                 navigationIcon = { IconButton(onClick = navController::popBackStack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
                 actions = {
                     TextButton(onClick = { if (entryUrl.isNotBlank()) webView?.loadUrl(entryUrl) }) { Text("登录页") }
+                    TextButton(onClick = ::openCoursePage) { Text("课表") }
                     TextButton(onClick = ::captureCourses) { Text("捕获") }
                 },
             )
@@ -122,7 +146,7 @@ fun ImportScreen() {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                "请先登录，再打开课程表页面。登录信息仅保留在 WebView 中。",
+                "登录后点右上角「课表」自动打开课表页；若未找到菜单，请在网页中进入「课程表/我的课表」，再点「捕获」。登录信息仅保留在 WebView 中。",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (pageError.isNotBlank()) Text("页面提示：$pageError", color = MaterialTheme.colorScheme.error)
@@ -226,6 +250,9 @@ fun ImportScreen() {
                 )
             } else {
                 Text("识别到 ${result.courses.size} 门课程", style = MaterialTheme.typography.titleMedium)
+                if (result.courses.isEmpty()) {
+                    Text("当前页面不是课表页。请点右上角「课表」，或在官网进入「课程表/我的课表」后再捕获。", color = MaterialTheme.colorScheme.error)
+                }
                 result.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(result.courses, key = { it.sourceKey }) { course ->
@@ -243,7 +270,7 @@ fun ImportScreen() {
                     OutlinedButton(
                         onClick = {
                             vm.clearResult()
-                            webView?.loadUrl(entryUrl)
+                            webView?.reload()
                         },
                         modifier = Modifier.weight(1f),
                     ) { Text("重新捕获") }

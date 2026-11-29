@@ -131,4 +131,46 @@ object ScheduleCaptureScript {
           return result;
         })()
     """
+
+    const val FIND_COURSE_LINKS = """
+        (function () {
+          var links = [];
+          var seen = {};
+          function scan(doc, depth) {
+            if (!doc || depth > 5) return;
+            var base = '';
+            try { base = doc.baseURI || doc.URL || location.href; } catch (error) {}
+            try {
+              var nodes = doc.querySelectorAll('a[href], area[href]');
+              for (var i = 0; i < nodes.length; i++) {
+                var node = nodes[i];
+                var text = (node.innerText || node.textContent || node.getAttribute('title') || node.getAttribute('alt') || '').replace(/\s+/g, '');
+                var href = node.getAttribute('href') || '';
+                if (!href || href.charAt(0) === '#' || /^javascript:/i.test(href)) continue;
+                if (!/课表|我的课程|课程查询|课程安排/.test(text)) continue;
+                try {
+                  var absolute = new URL(href, base).href;
+                  if (!/^https?:/i.test(absolute) || seen[absolute]) continue;
+                  seen[absolute] = true;
+                  links.push({text: text.slice(0, 60), href: absolute});
+                } catch (error) {}
+              }
+            } catch (error) {}
+            try {
+              var frames = doc.defaultView ? doc.defaultView.frames : null;
+              for (var j = 0; j < frames.length; j++) scan(frames[j].document, depth + 1);
+            } catch (error) {}
+          }
+          scan(document, 0);
+          links.sort(function (a, b) {
+            function score(item) {
+              if (item.text.indexOf('我的课表') >= 0) return 0;
+              if (item.text.indexOf('课表查询') >= 0 || item.text.indexOf('课程表') >= 0) return 1;
+              return 2;
+            }
+            return score(a) - score(b);
+          });
+          return JSON.stringify(links.slice(0, 20));
+        })()
+    """
 }
