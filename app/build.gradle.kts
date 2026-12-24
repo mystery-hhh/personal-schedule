@@ -47,8 +47,8 @@ android {
         applicationId = "com.personal.schedule"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 10201
+        versionName = "1.2.1"
     }
 
     signingConfigs {
