@@ -17,6 +17,7 @@ data class TodayUiState(
     val date: LocalDate = LocalDate.now(),
     val week: Int = 0,
     val totalWeeks: Int = 20,
+    val termConfigured: Boolean = true,
     val courses: List<CourseOccurrence> = emptyList(),
 )
 
@@ -31,6 +32,7 @@ class TodayViewModel(container: AppContainer) : ViewModel() {
             date = date,
             week = TermCalculator.weekForDate(date, settings),
             totalWeeks = settings.totalWeeks,
+            termConfigured = settings.termConfigured,
             courses = TermCalculator.occurrencesForDate(courses.map { it.withConfiguredTimes(settings) }, settings, date),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TodayUiState())

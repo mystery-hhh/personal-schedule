@@ -22,7 +22,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -31,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -40,11 +40,20 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.personal.schedule.ScheduleApplication
+import com.personal.schedule.data.settings.SectionTime
 import com.personal.schedule.data.settings.TermSettings
+import com.personal.schedule.data.settings.suggestNextSectionTime
 import com.personal.schedule.domain.TermCalculator
 import com.personal.schedule.ui.navigation.LocalNavController
 import com.personal.schedule.ui.navigation.Routes
 import java.time.LocalDate
+import java.time.LocalTime
+
+private data class SectionTimeInput(
+    val section: Int,
+    val start: String,
+    val end: String,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,9 +68,12 @@ fun SettingsScreen() {
     var totalWeeks by remember(state) { mutableStateOf(state.totalWeeks.toString()) }
     var reminderMinutes by remember(state) { mutableStateOf(state.reminderMinutes.toString()) }
     var schoolUrl by remember(state) { mutableStateOf(state.schoolUrl) }
-    var odd by remember(state) { mutableStateOf(state.firstWeekOdd) }
-    var sectionTexts by remember(state) {
-        mutableStateOf(state.sectionTimes.associate { it.section to (it.start.toString() to it.end.toString()) })
+    var sectionInputs by remember(state) {
+        mutableStateOf(
+            state.sectionTimes.sortedBy { it.section }.map {
+                SectionTimeInput(it.section, it.start.toString(), it.end.toString())
+            },
+        )
     }
     var message by remember { mutableStateOf("") }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> message = if (granted) "通知权限已开启" else "通知权限未开启，无法显示提醒" }
@@ -75,48 +87,102 @@ fun SettingsScreen() {
                 else "今天：${LocalDate.now()} · 当前不在教学周内",
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
             )
+            if (!state.termConfigured) {
+                Text(
+                    "尚未保存开学日期，请核对下方「第一周周一」并点击保存设置",
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                )
+            }
             SettingsField("第一周周一（yyyy-MM-dd）", firstDate) { firstDate = it }
             SettingsField("总周数", totalWeeks) { totalWeeks = it }
             SettingsField("提前提醒分钟数", reminderMinutes) { reminderMinutes = it }
             SettingsField("学校教务系统网址", schoolUrl) { schoolUrl = it }
-            Row {
-                Text("第一周为单周", modifier = Modifier.weight(1f))
-                Switch(odd, onCheckedChange = { odd = it })
-            }
-            Text("节次时间", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
-            state.sectionTimes.forEach { section ->
-                val texts = sectionTexts[section.section] ?: ("" to "")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${section.section}节", modifier = Modifier.width(42.dp))
+            Text("节次时间（共 ${sectionInputs.size} 节）", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+            sectionInputs.forEachIndexed { index, item ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("${item.section}节", modifier = Modifier.width(42.dp))
                     OutlinedTextField(
-                        value = texts.first,
-                        onValueChange = { sectionTexts = sectionTexts + (section.section to (it to texts.second)) },
+                        value = item.start,
+                        onValueChange = { updated ->
+                            sectionInputs = sectionInputs.toMutableList().also {
+                                it[index] = item.copy(start = updated)
+                            }
+                        },
                         label = { Text("开始") }, singleLine = true, modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
-                        value = texts.second,
-                        onValueChange = { sectionTexts = sectionTexts + (section.section to (texts.first to it)) },
+                        value = item.end,
+                        onValueChange = { updated ->
+                            sectionInputs = sectionInputs.toMutableList().also {
+                                it[index] = item.copy(end = updated)
+                            }
+                        },
                         label = { Text("结束") }, singleLine = true, modifier = Modifier.weight(1f),
                     )
+                }
+            }
+            val nextSectionNumber = (sectionInputs.maxOfOrNull { it.section } ?: 0) + 1
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val validExisting = sectionInputs.mapNotNull { input ->
+                            val start = runCatching { LocalTime.parse(input.start.trim()) }.getOrNull()
+                            val end = runCatching { LocalTime.parse(input.end.trim()) }.getOrNull()
+                            if (start != null && end != null && end.isAfter(start)) {
+                                SectionTime(input.section, start, end)
+                            } else {
+                                null
+                            }
+                        }
+                        val suggestion = suggestNextSectionTime(validExisting, nextSectionNumber)
+                        if (suggestion != null) {
+                            sectionInputs = sectionInputs + SectionTimeInput(
+                                section = suggestion.section,
+                                start = suggestion.start.toString(),
+                                end = suggestion.end.toString(),
+                            )
+                        }
+                    },
+                    enabled = nextSectionNumber <= TermSettings.MAX_SECTIONS,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (nextSectionNumber <= TermSettings.MAX_SECTIONS) "添加第 $nextSectionNumber 节" else "已达节次上限")
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (sectionInputs.size > 1) {
+                            sectionInputs = sectionInputs.dropLast(1)
+                        }
+                    },
+                    enabled = sectionInputs.size > 1,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("删除第 ${sectionInputs.lastOrNull()?.section ?: 1} 节")
                 }
             }
             Button(onClick = {
                 val date = runCatching { LocalDate.parse(firstDate) }.getOrNull()
                 val weeks = totalWeeks.toIntOrNull()
                 val minutes = reminderMinutes.toIntOrNull()
-                val sections = state.sectionTimes.map { section ->
-                    val texts = sectionTexts[section.section] ?: ("" to "")
-                    val start = runCatching { java.time.LocalTime.parse(texts.first) }.getOrNull()
-                    val end = runCatching { java.time.LocalTime.parse(texts.second) }.getOrNull()
+                val sections = sectionInputs.map { item ->
+                    val start = runCatching { LocalTime.parse(item.start.trim()) }.getOrNull()
+                    val end = runCatching { LocalTime.parse(item.end.trim()) }.getOrNull()
                     if (start == null || end == null || !end.isAfter(start)) null
-                    else com.personal.schedule.data.settings.SectionTime(section.section, start, end)
+                    else SectionTime(item.section, start, end)
                 }
                 if (date == null || date.dayOfWeek.value != 1) message = "开学日期必须是周一"
                 else if (weeks == null || weeks !in 1..30) message = "总周数应为 1-30"
                 else if (minutes == null || minutes !in 0..120) message = "提前时间应为 0-120 分钟"
-                else if (sections.any { it == null }) message = "节次时间格式应为 HH:mm，且结束时间必须晚于开始时间"
+                else if (sections.isEmpty() || sections.any { it == null }) message = "节次时间格式应为 HH:mm，且结束时间必须晚于开始时间"
                 else if (schoolUrl.isNotBlank() && runCatching { Uri.parse(schoolUrl) }.getOrNull()?.let { it.scheme !in setOf("http", "https") || it.host.isNullOrBlank() } != false) message = "请输入完整的 http:// 或 https:// 官网地址"
-                else vm.save(TermSettings(termId = state.termId, firstWeekMonday = date, totalWeeks = weeks, firstWeekOdd = odd, reminderMinutes = minutes, sectionTimes = sections.filterNotNull(), schoolUrl = schoolUrl))
+                else vm.save(TermSettings(termId = state.termId, firstWeekMonday = date, totalWeeks = weeks, reminderMinutes = minutes, sectionTimes = sections.filterNotNull(), schoolUrl = schoolUrl))
             }, modifier = Modifier.fillMaxSize()) { Text("保存设置") }
             OutlinedButton(onClick = { navController.navigate(Routes.IMPORT) }, modifier = Modifier.fillMaxSize()) { Text("从官网导入课程") }
             if (Build.VERSION.SDK_INT >= 33) {
