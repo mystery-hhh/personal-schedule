@@ -6,6 +6,7 @@ import com.personal.schedule.data.db.entity.Course
 import com.personal.schedule.data.db.entity.ReminderRecord
 import com.personal.schedule.data.settings.SectionTime
 import com.personal.schedule.data.settings.TermSettings
+import com.personal.schedule.data.settings.belongsToTerm
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -30,6 +31,7 @@ class ReminderSchedulerTest {
         weeks: String = "1,2",
         reminderEnabled: Boolean = true,
         isManual: Boolean = false,
+        termId: String = "default",
         storedStart: LocalTime = LocalTime.of(8, 0),
         storedEnd: LocalTime = LocalTime.of(8, 45),
     ) = Course(
@@ -44,7 +46,7 @@ class ReminderSchedulerTest {
         endTime = storedEnd,
         weeks = weeks,
         color = 0,
-        termId = "default",
+        termId = termId,
         sourceKey = "evening-$id",
         isManual = isManual,
         reminderEnabled = reminderEnabled,
@@ -247,6 +249,48 @@ class ReminderSchedulerTest {
         assertEquals(0, notifyCount)
         assertTrue(reminderDao.allRecords().all { it.notified })
     }
+
+    @Test
+    fun `reconcile and deliverDue isolate reminders strictly to active term including legacy empty termId`() = runTest {
+        val courseDao = InMemoryCourseDao(
+            listOf(
+                eveningCourse(id = 1L, dayOfWeek = 1, weeks = "1", termId = ""),
+                eveningCourse(id = 2L, dayOfWeek = 1, weeks = "1", termId = "2026-fall"),
+            ),
+        )
+        val reminderDao = InMemoryReminderDao()
+        val alarms = RecordingAlarmDriver()
+        var activeSettings = TermSettings(termId = TermSettings.DEFAULT_TERM_ID, firstWeekMonday = firstMonday)
+        val deliveredCourseIds = mutableListOf<Long>()
+        val scheduler = ReminderScheduler(
+            courseDao = courseDao,
+            reminderDao = reminderDao,
+            readSettings = { activeSettings },
+            alarmDriver = alarms,
+            notifierProvider = {
+                ReminderNotifier { _, course ->
+                    deliveredCourseIds += course.id
+                    true
+                }
+            },
+            zoneId = zone,
+        )
+
+        val morning = millisAt(firstMonday, LocalTime.of(7, 0))
+        scheduler.reconcile(morning)
+        // Active "default" term includes legacy empty termId (course 1), excludes "2026-fall" (course 2).
+        assertEquals(listOf(1L), alarms.scheduled.map { it.courseId })
+
+        // Switch active term to 2026-fall BEFORE delivering: stale record for course 1 must not notify.
+        activeSettings = TermSettings(termId = "2026-fall", firstWeekMonday = firstMonday)
+        scheduler.deliverDue(millisAt(firstMonday, LocalTime.of(18, 45)))
+        assertTrue(deliveredCourseIds.isEmpty())
+
+        // Reconciling under 2026-fall schedules only course 2 and cancels/removes old term future alarms.
+        alarms.scheduled.clear()
+        scheduler.reconcile(morning)
+        assertEquals(listOf(2L), alarms.scheduled.map { it.courseId })
+    }
 }
 
 private class RecordingAlarmDriver : ReminderAlarmDriver {
@@ -266,14 +310,18 @@ private class InMemoryCourseDao(initial: List<Course> = emptyList()) : CourseDao
     private val items = initial.associateBy { it.id }.toMutableMap()
     private var nextId = (initial.maxOfOrNull { it.id } ?: 0L) + 1L
 
-    override fun observeAllCourses(): Flow<List<Course>> = flowOf(items.values.toList())
+    override fun observeCoursesByTerm(termId: String): Flow<List<Course>> =
+        flowOf(items.values.filter { belongsToTerm(it.termId, termId) })
 
-    override suspend fun getAllCourses(): List<Course> = items.values.sortedWith(compareBy({ it.dayOfWeek }, { it.startTime }, { it.startSection }))
+    override suspend fun getCoursesByTerm(termId: String): List<Course> =
+        items.values
+            .filter { belongsToTerm(it.termId, termId) }
+            .sortedWith(compareBy({ it.dayOfWeek }, { it.startTime }, { it.startSection }))
 
     override suspend fun getCourseById(id: Long): Course? = items[id]
 
     override suspend fun getImportedBySourceKeys(termId: String, sourceKeys: List<String>): List<Course> =
-        items.values.filter { it.termId == termId && it.sourceKey in sourceKeys }
+        items.values.filter { belongsToTerm(it.termId, termId) && it.sourceKey in sourceKeys }
 
     override suspend fun upsert(course: Course) {
         val assigned = if (course.id == 0L) course.copy(id = nextId++) else course
@@ -289,10 +337,10 @@ private class InMemoryCourseDao(initial: List<Course> = emptyList()) : CourseDao
     }
 
     override suspend fun getManualSourceKeys(termId: String): List<String> =
-        items.values.filter { it.termId == termId && it.isManual && it.sourceKey != null }.mapNotNull { it.sourceKey }
+        items.values.filter { belongsToTerm(it.termId, termId) && it.isManual && it.sourceKey != null }.mapNotNull { it.sourceKey }
 
     override suspend fun deleteMissingImportedCourses(termId: String, sourceKeys: List<String>) {
-        val toRemove = items.values.filter { it.termId == termId && !it.isManual && it.sourceKey !in sourceKeys }.map { it.id }
+        val toRemove = items.values.filter { belongsToTerm(it.termId, termId) && !it.isManual && it.sourceKey !in sourceKeys }.map { it.id }
         toRemove.forEach { items.remove(it) }
     }
 }

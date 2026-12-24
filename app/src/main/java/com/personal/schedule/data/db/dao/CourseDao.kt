@@ -12,16 +12,16 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CourseDao {
-    @Query("SELECT * FROM courses ORDER BY dayOfWeek, startTime, startSection")
-    fun observeAllCourses(): Flow<List<Course>>
+    @Query("SELECT * FROM courses WHERE termId = :termId OR (:termId = 'default' AND termId = '') ORDER BY dayOfWeek, startTime, startSection")
+    fun observeCoursesByTerm(termId: String): Flow<List<Course>>
 
-    @Query("SELECT * FROM courses ORDER BY dayOfWeek, startTime, startSection")
-    suspend fun getAllCourses(): List<Course>
+    @Query("SELECT * FROM courses WHERE termId = :termId OR (:termId = 'default' AND termId = '') ORDER BY dayOfWeek, startTime, startSection")
+    suspend fun getCoursesByTerm(termId: String): List<Course>
 
     @Query("SELECT * FROM courses WHERE id = :id")
     suspend fun getCourseById(id: Long): Course?
 
-    @Query("SELECT * FROM courses WHERE termId = :termId AND sourceKey IN (:sourceKeys)")
+    @Query("SELECT * FROM courses WHERE (termId = :termId OR (:termId = 'default' AND termId = '')) AND sourceKey IN (:sourceKeys)")
     suspend fun getImportedBySourceKeys(termId: String, sourceKeys: List<String>): List<Course>
 
     @Upsert
@@ -33,10 +33,10 @@ interface CourseDao {
     @Query("DELETE FROM courses WHERE id = :id")
     suspend fun deleteById(id: Long)
 
-    @Query("SELECT sourceKey FROM courses WHERE termId = :termId AND isManual = 1 AND sourceKey IS NOT NULL")
+    @Query("SELECT sourceKey FROM courses WHERE (termId = :termId OR (:termId = 'default' AND termId = '')) AND isManual = 1 AND sourceKey IS NOT NULL")
     suspend fun getManualSourceKeys(termId: String): List<String>
 
-    @Query("DELETE FROM courses WHERE termId = :termId AND isManual = 0 AND sourceKey NOT IN (:sourceKeys)")
+    @Query("DELETE FROM courses WHERE (termId = :termId OR (:termId = 'default' AND termId = '')) AND isManual = 0 AND sourceKey NOT IN (:sourceKeys)")
     suspend fun deleteMissingImportedCourses(termId: String, sourceKeys: List<String>)
 
     @Transaction

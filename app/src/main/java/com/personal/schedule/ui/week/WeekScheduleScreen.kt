@@ -143,7 +143,11 @@ fun WeekScheduleScreen() {
     val state by vm.state.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     Scaffold(topBar = {
-        TopAppBar(title = { Text("第 ${state.week} 周") }, actions = {
+        TopAppBar(
+            title = {
+                Text(state.termLabel?.let { "第 ${state.week} 周 · $it" } ?: "第 ${state.week} 周")
+            },
+            actions = {
             IconButton(onClick = { vm.selectedWeek.value = (state.week - 1).coerceAtLeast(1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一周") }
             TextButton(onClick = { vm.selectedWeek.value = null }) { Text("本周") }
             IconButton(onClick = { vm.selectedWeek.value = (state.week + 1).coerceAtMost(state.settings.totalWeeks) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一周") }

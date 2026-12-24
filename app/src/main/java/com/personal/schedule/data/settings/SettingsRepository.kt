@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.personal.schedule.data.db.entity.Course
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -19,16 +20,30 @@ private val Context.scheduleDataStore by preferencesDataStore(name = "schedule_s
 
 data class SectionTime(val section: Int, val start: LocalTime, val end: LocalTime)
 
+data class TermProfile(
+    val id: String,
+    val name: String,
+    val firstWeekMonday: LocalDate,
+    val totalWeeks: Int = 20,
+)
+
 data class TermSettings(
-    val termId: String = "default",
+    val termId: String = DEFAULT_TERM_ID,
+    val termName: String = DEFAULT_TERM_NAME,
     val firstWeekMonday: LocalDate = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)),
     val totalWeeks: Int = 20,
     val reminderMinutes: Int = 15,
     val sectionTimes: List<SectionTime> = defaultSectionTimes,
     val schoolUrl: String = "",
     val termConfigured: Boolean = false,
+    val terms: List<TermProfile> = listOf(TermProfile(termId, termName, firstWeekMonday, totalWeeks)),
 ) {
+    fun displayTermLabel(): String? =
+        termName.takeIf { terms.size > 1 || termId != DEFAULT_TERM_ID || it != DEFAULT_TERM_NAME }
+
     companion object {
+        const val DEFAULT_TERM_ID = "default"
+        const val DEFAULT_TERM_NAME = "默认学期"
         const val MAX_SECTIONS = 20
 
         val defaultSectionTimes = listOf(
@@ -52,14 +67,24 @@ data class TermSettings(
 private data class StoredSectionTime(val section: Int, val start: String, val end: String)
 
 @Serializable
+private data class StoredTermProfile(
+    val id: String,
+    val name: String,
+    val firstWeekMonday: String,
+    val totalWeeks: Int,
+)
+
+@Serializable
 private data class StoredSettings(
     val termId: String,
+    val termName: String = "",
     val firstWeekMonday: String,
     val totalWeeks: Int,
     val reminderMinutes: Int,
     val sectionTimes: List<StoredSectionTime>,
     val schoolUrl: String,
     val termConfigured: Boolean = true,
+    val terms: List<StoredTermProfile> = emptyList(),
 )
 
 class SettingsRepository(private val context: Context) {
@@ -70,40 +95,164 @@ class SettingsRepository(private val context: Context) {
         preferences[key]?.let { stored ->
             runCatching {
                 val value = json.decodeFromString<StoredSettings>(stored)
-                TermSettings(
-                    termId = value.termId,
-                    firstWeekMonday = LocalDate.parse(value.firstWeekMonday),
-                    totalWeeks = value.totalWeeks,
-                    reminderMinutes = value.reminderMinutes,
-                    sectionTimes = normalizeSectionTimes(
-                        value.sectionTimes.map { SectionTime(it.section, LocalTime.parse(it.start), LocalTime.parse(it.end)) },
+                val loadedTerms = value.terms.map {
+                    TermProfile(
+                        id = it.id,
+                        name = it.name,
+                        firstWeekMonday = LocalDate.parse(it.firstWeekMonday),
+                        totalWeeks = it.totalWeeks,
+                    )
+                }
+                normalizeTermSettings(
+                    TermSettings(
+                        termId = value.termId,
+                        termName = value.termName,
+                        firstWeekMonday = LocalDate.parse(value.firstWeekMonday),
+                        totalWeeks = value.totalWeeks,
+                        reminderMinutes = value.reminderMinutes,
+                        sectionTimes = normalizeSectionTimes(
+                            value.sectionTimes.map { SectionTime(it.section, LocalTime.parse(it.start), LocalTime.parse(it.end)) },
+                        ),
+                        schoolUrl = value.schoolUrl,
+                        termConfigured = value.termConfigured,
+                        terms = loadedTerms,
                     ),
-                    schoolUrl = value.schoolUrl,
-                    termConfigured = value.termConfigured,
                 )
             }.getOrNull()
         } ?: TermSettings()
     }
 
     suspend fun save(settings: TermSettings) {
-        val normalized = settings.copy(
-            totalWeeks = settings.totalWeeks.coerceIn(1, 30),
-            reminderMinutes = settings.reminderMinutes.coerceIn(0, 120),
-            sectionTimes = normalizeSectionTimes(settings.sectionTimes),
-            schoolUrl = settings.schoolUrl.trim(),
-            termConfigured = true,
+        val normalized = normalizeTermSettings(
+            settings.copy(
+                reminderMinutes = settings.reminderMinutes.coerceIn(0, 120),
+                sectionTimes = normalizeSectionTimes(settings.sectionTimes),
+                schoolUrl = settings.schoolUrl.trim(),
+                termConfigured = true,
+            ),
         )
         val stored = StoredSettings(
             termId = normalized.termId,
+            termName = normalized.termName,
             firstWeekMonday = normalized.firstWeekMonday.toString(),
             totalWeeks = normalized.totalWeeks,
             reminderMinutes = normalized.reminderMinutes,
             sectionTimes = normalized.sectionTimes.map { StoredSectionTime(it.section, it.start.toString(), it.end.toString()) },
             schoolUrl = normalized.schoolUrl,
             termConfigured = true,
+            terms = normalized.terms.map {
+                StoredTermProfile(
+                    id = it.id,
+                    name = it.name,
+                    firstWeekMonday = it.firstWeekMonday.toString(),
+                    totalWeeks = it.totalWeeks,
+                )
+            },
         )
         context.scheduleDataStore.edit { it[key] = json.encodeToString(stored) }
     }
+
+    suspend fun switchTerm(targetTermId: String) {
+        val current = settings.first()
+        val updated = current.switchToTerm(targetTermId)
+        if (updated.termId != current.termId || !current.termConfigured) {
+            save(updated)
+        }
+    }
+
+    suspend fun createTerm(name: String, firstWeekMonday: LocalDate, totalWeeks: Int) {
+        val current = settings.first()
+        save(current.createAndSelectTerm(name, firstWeekMonday, totalWeeks))
+    }
+}
+
+fun belongsToTerm(courseTermId: String, activeTermId: String): Boolean =
+    courseTermId == activeTermId || (activeTermId == TermSettings.DEFAULT_TERM_ID && courseTermId.isBlank())
+
+internal fun normalizeTermSettings(settings: TermSettings): TermSettings {
+    val activeId = settings.termId.trim().ifBlank { TermSettings.DEFAULT_TERM_ID }
+    val activeWeeks = settings.totalWeeks.coerceIn(1, 30)
+    val sanitizedTerms = settings.terms
+        .mapNotNull { profile ->
+            val id = profile.id.trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val name = profile.name.trim().ifBlank {
+                if (id == TermSettings.DEFAULT_TERM_ID) TermSettings.DEFAULT_TERM_NAME else id
+            }
+            TermProfile(
+                id = id,
+                name = name,
+                firstWeekMonday = profile.firstWeekMonday,
+                totalWeeks = profile.totalWeeks.coerceIn(1, 30),
+            )
+        }
+        .distinctBy { it.id }
+    val existingActive = sanitizedTerms.firstOrNull { it.id == activeId }
+    val activeName = settings.termName.trim().ifBlank {
+        existingActive?.name ?: if (activeId == TermSettings.DEFAULT_TERM_ID) TermSettings.DEFAULT_TERM_NAME else activeId
+    }
+    val activeProfile = TermProfile(
+        id = activeId,
+        name = activeName,
+        firstWeekMonday = settings.firstWeekMonday,
+        totalWeeks = activeWeeks,
+    )
+    val mergedTerms = if (existingActive != null) {
+        sanitizedTerms.map { if (it.id == activeId) activeProfile else it }
+    } else {
+        sanitizedTerms + activeProfile
+    }
+    return settings.copy(
+        termId = activeId,
+        termName = activeName,
+        totalWeeks = activeWeeks,
+        terms = mergedTerms,
+    )
+}
+
+internal fun TermSettings.switchToTerm(targetTermId: String): TermSettings {
+    val normalized = normalizeTermSettings(this)
+    val target = normalized.terms.firstOrNull { it.id == targetTermId } ?: return normalized
+    return normalizeTermSettings(
+        normalized.copy(
+            termId = target.id,
+            termName = target.name,
+            firstWeekMonday = target.firstWeekMonday,
+            totalWeeks = target.totalWeeks,
+            termConfigured = true,
+        ),
+    )
+}
+
+internal fun TermSettings.createAndSelectTerm(
+    name: String,
+    firstWeekMonday: LocalDate,
+    totalWeeks: Int,
+    newId: String = "term-${System.currentTimeMillis()}",
+): TermSettings {
+    val trimmedName = name.trim()
+    require(trimmedName.isNotEmpty()) { "学期名称不能为空" }
+    val normalized = normalizeTermSettings(this)
+    var candidateId = newId.trim().ifBlank { "term-${System.currentTimeMillis()}" }
+    var suffix = 1
+    while (normalized.terms.any { it.id == candidateId }) {
+        candidateId = "$newId-${suffix++}"
+    }
+    val created = TermProfile(
+        id = candidateId,
+        name = trimmedName,
+        firstWeekMonday = firstWeekMonday,
+        totalWeeks = totalWeeks.coerceIn(1, 30),
+    )
+    return normalizeTermSettings(
+        normalized.copy(
+            termId = created.id,
+            termName = created.name,
+            firstWeekMonday = created.firstWeekMonday,
+            totalWeeks = created.totalWeeks,
+            termConfigured = true,
+            terms = normalized.terms + created,
+        ),
+    )
 }
 
 private const val DEFAULT_SECTION_DURATION_MINUTES = 45

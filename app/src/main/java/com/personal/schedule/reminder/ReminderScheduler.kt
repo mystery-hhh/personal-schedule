@@ -7,6 +7,7 @@ import com.personal.schedule.data.db.entity.Course
 import com.personal.schedule.data.db.entity.ReminderRecord
 import com.personal.schedule.data.settings.SettingsRepository
 import com.personal.schedule.data.settings.TermSettings
+import com.personal.schedule.data.settings.belongsToTerm
 import com.personal.schedule.data.settings.withConfiguredTimes
 import com.personal.schedule.domain.TermCalculator
 import kotlinx.coroutines.flow.first
@@ -53,7 +54,7 @@ class ReminderScheduler internal constructor(
     suspend fun reconcile(now: Long = System.currentTimeMillis()) = mutex.withLock {
         val settings = readSettings()
         reminderDao.deleteOldRecords(now - DAY_MILLIS)
-        val courses = courseDao.getAllCourses().map { it.withConfiguredTimes(settings) }
+        val courses = courseDao.getCoursesByTerm(settings.termId).map { it.withConfiguredTimes(settings) }
         val today = Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate()
         val horizonMillis = today.plusDays(15).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val existing = reminderDao.getRecordsBetween(now - DAY_MILLIS, horizonMillis)
@@ -86,7 +87,7 @@ class ReminderScheduler internal constructor(
         reminderDao.getDueRecords(now).forEach { record ->
             if (reminderDao.claim(record.id, now, now - CLAIM_LEASE_MILLIS) == 0) return@forEach
             val course = courseDao.getCourseById(record.courseId)
-            if (course == null || !course.reminderEnabled) {
+            if (course == null || !course.reminderEnabled || !belongsToTerm(course.termId, settings.termId)) {
                 reminderDao.markNotified(record.id)
                 return@forEach
             }

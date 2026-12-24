@@ -11,6 +11,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,13 +21,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,8 +55,10 @@ import com.personal.schedule.data.settings.suggestNextSectionTime
 import com.personal.schedule.domain.TermCalculator
 import com.personal.schedule.ui.navigation.LocalNavController
 import com.personal.schedule.ui.navigation.Routes
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.temporal.TemporalAdjusters
 
 private data class SectionTimeInput(
     val section: Int,
@@ -68,10 +75,12 @@ fun SettingsScreen() {
     val state by vm.state.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
+    var termName by remember(state) { mutableStateOf(state.termName) }
     var firstDate by remember(state) { mutableStateOf(state.firstWeekMonday.toString()) }
     var totalWeeks by remember(state) { mutableStateOf(state.totalWeeks.toString()) }
     var reminderMinutes by remember(state) { mutableStateOf(state.reminderMinutes.toString()) }
     var schoolUrl by remember(state) { mutableStateOf(state.schoolUrl) }
+    var showNewTermDialog by remember { mutableStateOf(false) }
     var sectionInputs by remember(state) {
         mutableStateOf(
             state.sectionTimes.sortedBy { it.section }.map {
@@ -86,6 +95,29 @@ fun SettingsScreen() {
 
     Scaffold(topBar = { TopAppBar(title = { Text("设置") }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("当前学期", style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                state.terms.forEach { profile ->
+                    FilterChip(
+                        selected = profile.id == state.termId,
+                        onClick = {
+                            if (profile.id != state.termId) {
+                                vm.switchTerm(profile.id)
+                                message = "已切换到「${profile.name}」"
+                            }
+                        },
+                        label = { Text(profile.name) },
+                    )
+                }
+                AssistChip(
+                    onClick = { showNewTermDialog = true },
+                    label = { Text("+ 新建学期") },
+                )
+            }
             Text(
                 if (currentWeek in 1..state.totalWeeks) "今天：${LocalDate.now()} · 第 $currentWeek 周"
                 else "今天：${LocalDate.now()} · 当前不在教学周内",
@@ -98,6 +130,7 @@ fun SettingsScreen() {
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            SettingsField("当前学期名称", termName) { termName = it }
             SettingsField("第一周周一（yyyy-MM-dd）", firstDate) { firstDate = it }
             SettingsField("总周数", totalWeeks) { totalWeeks = it }
             SettingsField("提前提醒分钟数", reminderMinutes) { reminderMinutes = it }
@@ -183,6 +216,7 @@ fun SettingsScreen() {
                         else SectionTime(item.section, start, end)
                     }
                     val validationError = when {
+                        termName.isBlank() -> "请输入学期名称"
                         date == null || date.dayOfWeek.value != 1 -> "开学日期必须是周一"
                         weeks == null || weeks !in 1..30 -> "总周数应为 1-30"
                         minutes == null || minutes !in 0..120 -> "提前时间应为 0-120 分钟"
@@ -196,11 +230,13 @@ fun SettingsScreen() {
                         vm.save(
                             TermSettings(
                                 termId = state.termId,
+                                termName = termName.trim(),
                                 firstWeekMonday = date!!,
                                 totalWeeks = weeks!!,
                                 reminderMinutes = minutes!!,
                                 sectionTimes = sections.filterNotNull(),
                                 schoolUrl = schoolUrl,
+                                terms = state.terms,
                             ),
                         )
                     }
@@ -247,6 +283,67 @@ fun SettingsScreen() {
             if (message.isNotBlank()) Text(message)
         }
     }
+
+    if (showNewTermDialog) {
+        NewTermDialog(
+            onDismiss = { showNewTermDialog = false },
+            onCreate = { name, firstMonday, weeks ->
+                vm.createTerm(name, firstMonday, weeks)
+                showNewTermDialog = false
+                message = "已创建并切换到「$name」"
+            },
+        )
+    }
+}
+
+@Composable
+private fun NewTermDialog(
+    onDismiss: () -> Unit,
+    onCreate: (name: String, firstWeekMonday: LocalDate, totalWeeks: Int) -> Unit,
+) {
+    val defaultMonday = remember {
+        LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
+    }
+    var name by remember { mutableStateOf("") }
+    var firstDate by remember { mutableStateOf(defaultMonday) }
+    var totalWeeks by remember { mutableStateOf("20") }
+    var error by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("新建学期") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsField("学期名称（如 2026 秋季）", name) { name = it }
+                SettingsField("第一周周一（yyyy-MM-dd）", firstDate) { firstDate = it }
+                SettingsField("总周数（1-30）", totalWeeks) { totalWeeks = it }
+                if (error.isNotBlank()) {
+                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val trimmedName = name.trim()
+                    val date = runCatching { LocalDate.parse(firstDate.trim()) }.getOrNull()
+                    val weeks = totalWeeks.toIntOrNull()
+                    error = when {
+                        trimmedName.isEmpty() -> "请输入学期名称"
+                        date == null || date.dayOfWeek.value != 1 -> "开学日期必须是周一"
+                        weeks == null || weeks !in 1..30 -> "总周数应为 1-30"
+                        else -> ""
+                    }
+                    if (error.isEmpty()) {
+                        onCreate(trimmedName, date!!, weeks!!)
+                    }
+                },
+            ) { Text("创建并切换") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }
 
 private fun isValidSchoolUrl(url: String): Boolean {

@@ -50,7 +50,13 @@ fun TodayScreen() {
     val now = LocalTime.now()
     val next = state.courses.firstOrNull { it.endTime >= now }
     Scaffold(
-        topBar = { TopAppBar(title = { Text("今日课程") }) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(state.termLabel?.let { "今日课程 · $it" } ?: "今日课程")
+                },
+            )
+        },
         floatingActionButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ExtendedFloatingActionButton(onClick = { navController.navigate(Routes.detail(0L)) }, text = { Text("添加") }, icon = { Icon(Icons.Filled.Add, null) })

@@ -4,6 +4,7 @@ import com.personal.schedule.data.CourseRepository
 import com.personal.schedule.data.db.dao.CourseDao
 import com.personal.schedule.data.db.entity.Course
 import com.personal.schedule.data.settings.TermSettings
+import com.personal.schedule.data.settings.belongsToTerm
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -58,7 +59,7 @@ class ScheduleImportRepositoryTest {
         val english = parsed("大学英语", day = 2, start = 11, end = 12)
         assertEquals(2, importRepository.commit(listOf(math, english), settings))
 
-        val initialAll = dao.getAllCourses()
+        val initialAll = dao.getCoursesByTerm(settings.termId)
         val importedMath = initialAll.single { it.name == "高等数学" }
         val importedEnglish = initialAll.single { it.name == "大学英语" }
         assertFalse(importedMath.isManual)
@@ -73,7 +74,7 @@ class ScheduleImportRepositoryTest {
         val committedCount = importRepository.commit(listOf(math, physics), settings)
         assertEquals(1, committedCount)
 
-        val finalAll = dao.getAllCourses()
+        val finalAll = dao.getCoursesByTerm(settings.termId)
         assertEquals(3, finalAll.size)
 
         // Standalone manual course is intact.
@@ -127,20 +128,36 @@ class ScheduleImportRepositoryTest {
         assertEquals(listOf("custom-adapter"), byRedirectedCapture.warnings)
         assertEquals("定制教务课程", byRedirectedCapture.courses.single().name)
     }
+
+    @Test
+    fun `importing into a second term keeps courses in first term isolated and intact`() = runTest {
+        val dao = FakeImportCourseDao()
+        val importRepository = ScheduleImportRepository(CourseRepository(dao))
+        val springSettings = TermSettings(termId = "2026-spring")
+        val fallSettings = TermSettings(termId = "2026-fall")
+
+        importRepository.commit(listOf(parsed("春季高数")), springSettings)
+        importRepository.commit(listOf(parsed("秋季离散数学")), fallSettings)
+
+        assertEquals(listOf("春季高数"), dao.getCoursesByTerm("2026-spring").map { it.name })
+        assertEquals(listOf("秋季离散数学"), dao.getCoursesByTerm("2026-fall").map { it.name })
+    }
 }
 
 private class FakeImportCourseDao : CourseDao {
     private val items = mutableMapOf<Long, Course>()
     private var nextId = 1L
 
-    override fun observeAllCourses(): Flow<List<Course>> = flowOf(items.values.toList())
+    override fun observeCoursesByTerm(termId: String): Flow<List<Course>> =
+        flowOf(items.values.filter { belongsToTerm(it.termId, termId) })
 
-    override suspend fun getAllCourses(): List<Course> = items.values.sortedBy { it.id }
+    override suspend fun getCoursesByTerm(termId: String): List<Course> =
+        items.values.filter { belongsToTerm(it.termId, termId) }.sortedBy { it.id }
 
     override suspend fun getCourseById(id: Long): Course? = items[id]
 
     override suspend fun getImportedBySourceKeys(termId: String, sourceKeys: List<String>): List<Course> =
-        items.values.filter { it.termId == termId && it.sourceKey in sourceKeys }
+        items.values.filter { belongsToTerm(it.termId, termId) && it.sourceKey in sourceKeys }
 
     override suspend fun upsert(course: Course) {
         val assigned = if (course.id == 0L) course.copy(id = nextId++) else course
@@ -156,10 +173,10 @@ private class FakeImportCourseDao : CourseDao {
     }
 
     override suspend fun getManualSourceKeys(termId: String): List<String> =
-        items.values.filter { it.termId == termId && it.isManual && it.sourceKey != null }.mapNotNull { it.sourceKey }
+        items.values.filter { belongsToTerm(it.termId, termId) && it.isManual && it.sourceKey != null }.mapNotNull { it.sourceKey }
 
     override suspend fun deleteMissingImportedCourses(termId: String, sourceKeys: List<String>) {
-        val toRemove = items.values.filter { it.termId == termId && !it.isManual && it.sourceKey !in sourceKeys }.map { it.id }
+        val toRemove = items.values.filter { belongsToTerm(it.termId, termId) && !it.isManual && it.sourceKey !in sourceKeys }.map { it.id }
         toRemove.forEach { items.remove(it) }
     }
 }

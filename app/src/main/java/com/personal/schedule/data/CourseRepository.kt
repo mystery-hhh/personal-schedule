@@ -5,7 +5,7 @@ import com.personal.schedule.data.db.entity.Course
 import kotlinx.coroutines.flow.Flow
 
 class CourseRepository(private val dao: CourseDao) {
-    fun observeAll(): Flow<List<Course>> = dao.observeAllCourses()
+    fun observeByTerm(termId: String): Flow<List<Course>> = dao.observeCoursesByTerm(termId)
     suspend fun getManualSourceKeys(termId: String): List<String> = dao.getManualSourceKeys(termId)
     suspend fun getById(id: Long): Course? = dao.getCourseById(id)
     suspend fun save(course: Course) = dao.upsert(course)
