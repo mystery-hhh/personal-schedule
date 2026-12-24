@@ -12,31 +12,16 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CourseDao {
-    @Query("SELECT * FROM courses WHERE dayOfWeek = :dayOfWeek ORDER BY startTime, startSection")
-    fun observeCoursesByDay(dayOfWeek: Int): Flow<List<Course>>
+    @Query("SELECT * FROM courses WHERE termId = :termId OR (:termId = 'default' AND termId = '') ORDER BY dayOfWeek, startTime, startSection")
+    fun observeCoursesByTerm(termId: String): Flow<List<Course>>
 
-    @Query("SELECT * FROM courses WHERE dayOfWeek = :dayOfWeek ORDER BY startTime, startSection")
-    suspend fun getCoursesByDay(dayOfWeek: Int): List<Course>
-
-    @Query("SELECT * FROM courses WHERE name LIKE '%' || :keyword || '%' OR teacher LIKE '%' || :keyword || '%' ORDER BY dayOfWeek, startTime")
-    fun searchCourses(keyword: String): Flow<List<Course>>
-
-    @Query("SELECT * FROM courses WHERE dayOfWeek = :dayOfWeek AND ',' || weeks || ',' LIKE '%,' || :week || ',%' ORDER BY startTime, startSection")
-    fun observeCoursesForDay(week: Int, dayOfWeek: Int): Flow<List<Course>>
-
-    @Query("SELECT * FROM courses WHERE dayOfWeek = :dayOfWeek AND ',' || weeks || ',' LIKE '%,' || :week || ',%' ORDER BY startTime, startSection")
-    suspend fun getCoursesForDay(week: Int, dayOfWeek: Int): List<Course>
-
-    @Query("SELECT * FROM courses ORDER BY dayOfWeek, startTime, startSection")
-    fun observeAllCourses(): Flow<List<Course>>
-
-    @Query("SELECT * FROM courses ORDER BY dayOfWeek, startTime, startSection")
-    suspend fun getAllCourses(): List<Course>
+    @Query("SELECT * FROM courses WHERE termId = :termId OR (:termId = 'default' AND termId = '') ORDER BY dayOfWeek, startTime, startSection")
+    suspend fun getCoursesByTerm(termId: String): List<Course>
 
     @Query("SELECT * FROM courses WHERE id = :id")
     suspend fun getCourseById(id: Long): Course?
 
-    @Query("SELECT * FROM courses WHERE termId = :termId AND sourceKey IN (:sourceKeys)")
+    @Query("SELECT * FROM courses WHERE (termId = :termId OR (:termId = 'default' AND termId = '')) AND sourceKey IN (:sourceKeys)")
     suspend fun getImportedBySourceKeys(termId: String, sourceKeys: List<String>): List<Course>
 
     @Upsert
@@ -48,13 +33,10 @@ interface CourseDao {
     @Query("DELETE FROM courses WHERE id = :id")
     suspend fun deleteById(id: Long)
 
-    @Query("SELECT sourceKey FROM courses WHERE termId = :termId AND isManual = 1 AND sourceKey IS NOT NULL")
+    @Query("SELECT sourceKey FROM courses WHERE (termId = :termId OR (:termId = 'default' AND termId = '')) AND isManual = 1 AND sourceKey IS NOT NULL")
     suspend fun getManualSourceKeys(termId: String): List<String>
 
-    @Query("DELETE FROM reminder_records WHERE courseId = :courseId")
-    suspend fun deleteRemindersForCourse(courseId: Long)
-
-    @Query("DELETE FROM courses WHERE termId = :termId AND isManual = 0 AND sourceKey NOT IN (:sourceKeys)")
+    @Query("DELETE FROM courses WHERE (termId = :termId OR (:termId = 'default' AND termId = '')) AND isManual = 0 AND sourceKey NOT IN (:sourceKeys)")
     suspend fun deleteMissingImportedCourses(termId: String, sourceKeys: List<String>)
 
     @Transaction
@@ -90,9 +72,6 @@ interface ReminderDao {
 
     @Query("SELECT * FROM reminder_records WHERE triggerAtMillis <= :now AND notified = 0 ORDER BY triggerAtMillis")
     suspend fun getDueRecords(now: Long): List<ReminderRecord>
-
-    @Query("SELECT * FROM reminder_records WHERE courseId = :courseId")
-    suspend fun getRecordsForCourse(courseId: Long): List<ReminderRecord>
 
     @Query("SELECT * FROM reminder_records WHERE triggerAtMillis BETWEEN :from AND :to")
     suspend fun getRecordsBetween(from: Long, to: Long): List<ReminderRecord>

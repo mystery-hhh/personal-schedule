@@ -15,8 +15,6 @@ data class CourseOccurrence(
 ) {
     val startMillis: Long
         get() = date.atTime(startTime).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val endMillis: Long
-        get() = date.atTime(endTime).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 }
 
 object TermCalculator {
@@ -28,9 +26,6 @@ object TermCalculator {
 
     fun isCourseInWeek(course: Course, week: Int): Boolean =
         course.weeks.split(',').map(String::trim).any { it.toIntOrNull() == week }
-
-    fun occurrenceDate(settings: TermSettings, week: Int, dayOfWeek: Int): LocalDate =
-        settings.firstWeekMonday.plusDays((week - 1) * 7L + dayOfWeek - 1L)
 
     fun occurrencesForDate(
         courses: List<Course>,

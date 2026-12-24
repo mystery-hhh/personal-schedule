@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config xmlns:tools="http://schemas.android.com/tools">
-    <base-config cleartextTrafficPermitted="false" />
-    <domain-config cleartextTrafficPermitted="true" includeSubdomains="false">
-        <domain tools:ignore="NetworkSecurityConfig">61.182.88.214</domain>
-    </domain-config>
+    <!--
+        Campus portals across different universities may only serve HTTP on intranet/campus IPs.
+        Rather than hardcoding a single school IP here, cleartext is permitted at the OS layer
+        while ImportScreen strictly restricts http:// navigation to the user's configured host
+        and displays a cleartext security warning.
+    -->
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration" />
 </network-security-config>

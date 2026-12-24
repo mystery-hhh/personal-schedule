@@ -2,7 +2,7 @@ package com.personal.schedule.data.import
 
 import com.personal.schedule.data.db.entity.Course
 import com.personal.schedule.data.settings.TermSettings
-import com.personal.schedule.data.settings.withConfiguredTimes
+import com.personal.schedule.data.settings.sectionTimesFor
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -23,16 +23,20 @@ object ScheduleParser {
         val objects = result.responses.flatMap { response ->
             runCatching { json.parseToJsonElement(response.body) }.getOrNull()?.let { findCourseObjects(it) }.orEmpty()
         }
-        val parsed = objects.mapNotNull { parseObject(it, settings) }
+        val parsed = objects.mapNotNull(::parseObject)
         val unique = parsed.distinctBy { it.sourceKey }
         if (unique.isNotEmpty()) {
             if (parsed.size > unique.size) warnings += "已合并 ${parsed.size - unique.size} 条重复课程"
             if (parsed.size < objects.size) warnings += "有 ${objects.size - parsed.size} 条 JSON 记录无法识别，已禁止覆盖导入"
+            missingSectionWarning(unique, settings)?.let { warnings += it }
             return ParseResult(unique, warnings, complete = parsed.size == objects.size)
         }
         if (result.html.isNotBlank()) {
-            val html = HtmlScheduleParser.parse(result.html, settings)
-            if (html.courses.isNotEmpty()) return html
+            val html = HtmlScheduleParser.parse(result.html)
+            if (html.courses.isNotEmpty()) {
+                val htmlWarnings = html.warnings + listOfNotNull(missingSectionWarning(html.courses, settings))
+                return html.copy(warnings = htmlWarnings)
+            }
             warnings += "JSON 中未识别课程，HTML 也未找到可确认的课程行"
         } else {
             warnings += "没有捕获到 JSON 响应，且页面 HTML 为空"
@@ -50,7 +54,7 @@ object ScheduleParser {
         return emptyList()
     }
 
-    private fun parseObject(obj: JsonObject, settings: TermSettings): ParsedCourse? {
+    private fun parseObject(obj: JsonObject): ParsedCourse? {
         val name = text(obj, nameKeys) ?: return null
         val day = number(obj, dayKeys)?.toInt() ?: chineseDay(text(obj, dayKeys)) ?: return null
         if (day !in 1..7) return null
@@ -73,43 +77,84 @@ object ScheduleParser {
         )
     }
 
-    fun toCourse(parsed: ParsedCourse, settings: TermSettings): Course = Course(
-        name = parsed.name,
-        teacher = parsed.teacher,
-        location = parsed.location,
-        dayOfWeek = parsed.dayOfWeek,
-        startSection = parsed.startSection,
-        endSection = parsed.endSection,
-        startTime = java.time.LocalTime.of(8, 0),
-        endTime = java.time.LocalTime.of(8, 45),
-        weeks = parsed.weeks.joinToString(","),
-        color = colorFor(parsed.name),
-        termId = settings.termId,
-        sourceKey = parsed.sourceKey,
-        isManual = false,
-    ).withConfiguredTimes(settings)
+    fun toCourse(parsed: ParsedCourse, settings: TermSettings): Course {
+        val (startTime, endTime) = sectionTimesFor(parsed.startSection, parsed.endSection, settings)
+        return Course(
+            name = parsed.name,
+            teacher = parsed.teacher,
+            location = parsed.location,
+            dayOfWeek = parsed.dayOfWeek,
+            startSection = parsed.startSection,
+            endSection = parsed.endSection,
+            startTime = startTime,
+            endTime = endTime,
+            weeks = parsed.weeks.joinToString(","),
+            color = colorFor(parsed.name),
+            termId = settings.termId,
+            sourceKey = parsed.sourceKey,
+            isManual = false,
+        )
+    }
+
+    private fun missingSectionWarning(courses: List<ParsedCourse>, settings: TermSettings): String? {
+        val configured = settings.sectionTimes.map { it.section }.toSet()
+        val missing = courses
+            .flatMap { listOf(it.startSection, it.endSection) }
+            .filter { it !in configured }
+            .distinct()
+            .sorted()
+        if (missing.isEmpty()) return null
+        return "第 ${missing.joinToString("、")} 节尚未配置上课时间，已按默认时间推算，请前往「设置」补充节次时间"
+    }
 
     fun parseWeeks(value: String?): List<Int>? {
         if (value.isNullOrBlank()) return null
-        val normalized = value.replace("－", "-").replace("—", "-").replace("至", "-")
-            .replace("周", "").replace("第", "").replace("，", ",").replace(" ", "")
-        val odd = normalized.contains("单")
-        val even = normalized.contains("双")
+        val normalized = value
+            .replace("－", "-")
+            .replace("—", "-")
+            .replace("～", "-")
+            .replace("~", "-")
+            .replace("至", "-")
+            .replace("周", "")
+            .replace("第", "")
+            .replace("，", ",")
+            .replace("、", ",")
+            .replace("；", ",")
+            .replace(";", ",")
+            .replace(" ", "")
         val weeks = mutableSetOf<Int>()
-        Regex("\\d+(?:-\\d+)?").findAll(normalized).forEach { match ->
-            val parts = match.value.split('-').map(String::toInt)
-            val start = parts[0]
-            val end = parts.getOrElse(1) { start }
-            if (start in 1..30 && end in start..30) {
-                (start..end).filter { (!odd || it % 2 == 1) && (!even || it % 2 == 0) }.forEach(weeks::add)
+        val rangePattern = Regex("(\\d+(?:-\\d+)?)")
+        val taggedRangePattern = Regex("(\\d+(?:-\\d+)?)([^\\d]*)")
+        normalized.split(',').filter(String::isNotEmpty).forEach { segment ->
+            val ranges = rangePattern.findAll(segment).toList()
+            if (ranges.size <= 1) {
+                val rangeText = ranges.firstOrNull()?.value ?: return@forEach
+                addWeekRange(weeks, rangeText, odd = segment.contains("单"), even = segment.contains("双"))
+            } else {
+                taggedRangePattern.findAll(segment).forEach { match ->
+                    val rangeText = match.groupValues[1]
+                    val suffix = match.groupValues[2]
+                    addWeekRange(weeks, rangeText, odd = suffix.contains("单"), even = suffix.contains("双"))
+                }
             }
         }
         return weeks.sorted().takeIf { it.isNotEmpty() }
     }
 
+    private fun addWeekRange(target: MutableSet<Int>, rangeText: String, odd: Boolean, even: Boolean) {
+        val parts = rangeText.split('-').mapNotNull(String::toIntOrNull)
+        if (parts.isEmpty()) return
+        val start = parts[0]
+        val end = parts.getOrElse(1) { start }
+        if (start in 1..30 && end in start..30) {
+            (start..end)
+                .filter { (!odd || it % 2 == 1) && (!even || it % 2 == 0) }
+                .forEach(target::add)
+        }
+    }
+
     private fun firstInt(value: String) = Regex("\\d+").find(value)?.value?.toIntOrNull()
     private fun lastInt(value: String) = Regex("\\d+").findAll(value).lastOrNull()?.value?.toIntOrNull()
-    fun chineseDayPublic(value: String?): Int? = chineseDay(value)
 
     private fun chineseDay(value: String?): Int? = when (value?.trim()) {
         "一", "周一", "星期一", "1" -> 1
@@ -133,12 +178,15 @@ object ScheduleParser {
         return null
     }
     private fun number(obj: JsonObject, keys: List<String>): Int? = text(obj, keys)?.toIntOrNull()
-    fun colorFor(value: String): Int = when ((value.hashCode() and Int.MAX_VALUE) % 6) {
-        0 -> 0xFF5B6FA8.toInt()
-        1 -> 0xFF8B5F8D.toInt()
-        2 -> 0xFF3F7D73.toInt()
-        3 -> 0xFFB06A4F.toInt()
-        4 -> 0xFF6D7B46.toInt()
-        else -> 0xFF54758F.toInt()
-    }
+    val courseColorPalette = listOf(
+        0xFF5B6FA8.toInt(),
+        0xFF8B5F8D.toInt(),
+        0xFF3F7D73.toInt(),
+        0xFFB06A4F.toInt(),
+        0xFF6D7B46.toInt(),
+        0xFF54758F.toInt(),
+    )
+
+    fun colorFor(value: String): Int =
+        courseColorPalette[(value.hashCode() and Int.MAX_VALUE) % courseColorPalette.size]
 }

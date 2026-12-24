@@ -1,23 +1,33 @@
 package com.personal.schedule.ui.course
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -33,7 +43,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -61,6 +74,7 @@ private data class CourseForm(
     val startTime: String,
     val endTime: String,
     val weeks: String,
+    val color: Int,
     val reminderEnabled: Boolean,
 ) {
     companion object {
@@ -74,6 +88,7 @@ private data class CourseForm(
             startTime = course.startTime.toString(),
             endTime = course.endTime.toString(),
             weeks = course.weeks,
+            color = course.color,
             reminderEnabled = course.reminderEnabled,
         )
     }
@@ -136,6 +151,7 @@ fun CourseDetailScreen() {
                 startTime = start!!,
                 endTime = end!!,
                 weeks = weeks!!.joinToString(","),
+                color = value.color,
                 reminderEnabled = value.reminderEnabled,
             )
         }
@@ -145,9 +161,9 @@ fun CourseDetailScreen() {
     fun requestSave() {
         if (!applyForm()) return
         if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             vm.save()
         }
@@ -182,12 +198,62 @@ fun CourseDetailScreen() {
                 Field("开始时间（HH:mm）", value.startTime) { form = value.copy(startTime = it) }
                 Field("结束时间（HH:mm）", value.endTime) { form = value.copy(endTime = it) }
                 Field("周次（如 1,2,3 或 1-20）", value.weeks) { form = value.copy(weeks = it) }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CourseColorPicker(
+                    selectedColor = value.color,
+                    onSelect = { form = value.copy(color = it) },
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text("课前提醒", modifier = Modifier.weight(1f))
                     Switch(value.reminderEnabled, onCheckedChange = { form = value.copy(reminderEnabled = it) })
                 }
                 Button(onClick = ::requestSave, modifier = Modifier.fillMaxWidth()) { Text("保存") }
                 if (id != 0L) OutlinedButton(onClick = vm::delete, modifier = Modifier.fillMaxWidth()) { Text("删除课程") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CourseColorPicker(selectedColor: Int, onSelect: (Int) -> Unit) {
+    val options = remember(selectedColor) {
+        if (selectedColor in ScheduleParser.courseColorPalette) {
+            ScheduleParser.courseColorPalette
+        } else {
+            listOf(selectedColor) + ScheduleParser.courseColorPalette
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("课程颜色", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            options.forEach { colorInt ->
+                val selected = colorInt == selectedColor
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(colorInt))
+                        .then(
+                            if (selected) {
+                                Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clickable { onSelect(colorInt) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = "已选颜色",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
     }

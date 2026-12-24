@@ -6,12 +6,18 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import com.personal.schedule.MainActivity
 import com.personal.schedule.data.db.entity.ReminderRecord
 
-class AlarmScheduler(val context: Context) {
+interface ReminderAlarmDriver {
+    fun schedule(record: ReminderRecord)
+    fun cancel(record: ReminderRecord)
+}
+
+class AlarmScheduler(val context: Context) : ReminderAlarmDriver {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-    fun schedule(record: ReminderRecord) {
+    override fun schedule(record: ReminderRecord) {
         val intent = Intent(context, CourseNotificationReceiver::class.java).apply {
             action = ACTION_COURSE_REMINDER
             data = Uri.parse("personal-schedule://reminder/${record.id}")
@@ -34,7 +40,7 @@ class AlarmScheduler(val context: Context) {
         }
     }
 
-    fun cancel(record: ReminderRecord) {
+    override fun cancel(record: ReminderRecord) {
         val intent = Intent(context, CourseNotificationReceiver::class.java).apply {
             action = ACTION_COURSE_REMINDER
             data = Uri.parse("personal-schedule://reminder/${record.id}")
@@ -48,7 +54,7 @@ class AlarmScheduler(val context: Context) {
     private fun showIntent(context: Context): PendingIntent = PendingIntent.getActivity(
         context,
         0,
-        Intent(context, com.personal.schedule.MainActivity::class.java),
+        Intent(context, MainActivity::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
