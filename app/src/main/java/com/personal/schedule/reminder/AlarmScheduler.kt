@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import com.personal.schedule.MainActivity
 import com.personal.schedule.data.db.entity.ReminderRecord
 
 interface ReminderAlarmDriver {
@@ -53,7 +54,7 @@ class AlarmScheduler(val context: Context) : ReminderAlarmDriver {
     private fun showIntent(context: Context): PendingIntent = PendingIntent.getActivity(
         context,
         0,
-        Intent(context, com.personal.schedule.MainActivity::class.java),
+        Intent(context, MainActivity::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 

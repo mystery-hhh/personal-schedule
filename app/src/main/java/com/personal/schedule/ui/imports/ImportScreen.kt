@@ -2,8 +2,10 @@ package com.personal.schedule.ui.imports
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.view.View
@@ -65,15 +67,31 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.personal.schedule.ScheduleApplication
 import com.personal.schedule.data.import.ScheduleCaptureScript
-import com.personal.schedule.data.import.SchoolAdapterRegistry
 import com.personal.schedule.ui.MessageScreen
 import com.personal.schedule.ui.navigation.LocalNavController
 import com.personal.schedule.ui.navigation.Routes
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.json.JSONObject
 
 @Serializable
-private data class CourseLink(val text: String, val href: String)
+internal data class CourseLink(val text: String, val href: String)
+
+internal fun decodeCourseLinks(
+    encoded: String?,
+    json: Json = Json { ignoreUnknownKeys = true },
+): List<CourseLink> {
+    val trimmed = encoded?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed == "null") return emptyList()
+    val payload = if (trimmed.startsWith("\"")) {
+        runCatching { json.decodeFromString<String>(trimmed) }.getOrNull() ?: return emptyList()
+    } else {
+        trimmed
+    }
+    return runCatching { json.decodeFromString<List<CourseLink>>(payload) }
+        .getOrDefault(emptyList())
+        .filter { it.href.isNotBlank() }
+}
 
 private data class PendingJsConfirm(
     val message: String,
@@ -113,9 +131,7 @@ fun ImportScreen() {
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         vm.commit()
     }
-    val adapter = remember(state.settings.schoolUrl) {
-        SchoolAdapterRegistry.forUrl(state.settings.schoolUrl)
-    }
+    val adapter = state.adapter
     val entryUrl = remember(state.settings.schoolUrl, adapter) {
         adapter.resolveEntryUrl(state.settings.schoolUrl)
     }
@@ -129,10 +145,13 @@ fun ImportScreen() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         val missingExactAlarm = Build.VERSION.SDK_INT >= 31 &&
             !(context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
-        if (missingNotification || missingExactAlarm) {
+        val missingFullScreenIntent = Build.VERSION.SDK_INT >= 34 &&
+            context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() != true
+        if (missingNotification || missingExactAlarm || missingFullScreenIntent) {
             permissionGuideMessage = buildList {
                 if (missingNotification) add("通知权限未开启，无法显示课前提醒")
                 if (missingExactAlarm) add("精确闹钟权限未开启，提醒可能会延迟")
+                if (missingFullScreenIntent) add("锁屏弹窗权限未开启，锁屏时将仅显示通知")
             }.joinToString("；") + "。建议前往「设置」页一键开启。"
         } else {
             navController.popBackStack()
@@ -181,7 +200,7 @@ fun ImportScreen() {
             if (encoded.isNullOrBlank() || encoded == "null") {
                 vm.error("无法读取页面数据，请确认页面已加载完成")
             } else {
-                vm.parseEncodedCapture(encoded)
+                vm.parseEncodedCapture(encoded, adapter)
             }
         }
     }
@@ -193,9 +212,18 @@ fun ImportScreen() {
             vm.error("WebView 尚未就绪")
             return
         }
+        val schoolUri = Uri.parse(state.settings.schoolUrl)
         view.evaluateJavascript(ScheduleCaptureScript.FIND_COURSE_LINKS) { encoded ->
-            val links = runCatching { json.decodeFromString<List<CourseLink>>(encoded) }.getOrDefault(emptyList())
-            val link = links.firstOrNull()
+            val links = decodeCourseLinks(encoded, json)
+            val link = links.firstOrNull { candidate ->
+                val targetUri = runCatching { Uri.parse(candidate.href) }.getOrNull()
+                isAllowedImportNavigation(
+                    targetScheme = targetUri?.scheme,
+                    targetHost = targetUri?.host,
+                    schoolScheme = schoolUri.scheme,
+                    schoolHost = schoolUri.host,
+                )
+            }
             if (link != null) {
                 webInfo = "正在打开：${link.text}"
                 jsMessage = ""
@@ -327,7 +355,7 @@ fun ImportScreen() {
                                     canGoBack = view.canGoBack()
                                 }
 
-                                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                     if (allowedHost != null) ScheduleCaptureScript.installNow(view, allowedHost, compatScript)
                                     currentUrl = url
                                     canGoBack = view.canGoBack()
@@ -344,7 +372,7 @@ fun ImportScreen() {
                                         when {
                                             body.isNullOrBlank() -> webInfo = "页面空白：$url"
                                             body.trimStart().startsWith("{") -> {
-                                                val message = runCatching { org.json.JSONObject(body).optString("msgContent") }.getOrNull()
+                                                val message = runCatching { JSONObject(body).optString("msgContent") }.getOrNull()
                                                 if (!message.isNullOrBlank()) pageError = "登录提示：$message" else webInfo = "已加载：$url"
                                             }
                                             else -> webInfo = "已加载：$url"

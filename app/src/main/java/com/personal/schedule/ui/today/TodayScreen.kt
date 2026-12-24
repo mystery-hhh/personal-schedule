@@ -24,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -54,7 +53,7 @@ fun TodayScreen() {
         topBar = { TopAppBar(title = { Text("今日课程") }) },
         floatingActionButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ExtendedFloatingActionButton(onClick = { navController.navigate(Routes.DETAIL.replace("{courseId}", "0")) }, text = { Text("添加") }, icon = { Icon(Icons.Filled.Add, null) })
+                ExtendedFloatingActionButton(onClick = { navController.navigate(Routes.detail(0L)) }, text = { Text("添加") }, icon = { Icon(Icons.Filled.Add, null) })
                 ExtendedFloatingActionButton(onClick = { navController.navigate(Routes.IMPORT) }, text = { Text("官网导入") }, icon = { Icon(Icons.Filled.Download, null) })
             }
         },

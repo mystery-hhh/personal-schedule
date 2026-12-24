@@ -1,6 +1,5 @@
 package com.personal.schedule.data.import
 
-import com.personal.schedule.data.settings.TermSettings
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
@@ -25,7 +24,7 @@ object HtmlScheduleParser {
         val cell: Element,
     )
 
-    fun parse(html: String, settings: TermSettings): ParseResult {
+    fun parse(html: String): ParseResult {
         val courses = mutableListOf<ParsedCourse>()
         val warnings = mutableListOf<String>()
         val document = Jsoup.parse(html)

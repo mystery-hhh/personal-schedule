@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.personal.schedule.data.AppContainer
 import com.personal.schedule.data.import.CaptureResult
+import com.personal.schedule.data.import.GenericSchoolScheduleAdapter
 import com.personal.schedule.data.import.ParseResult
 import com.personal.schedule.data.import.ScheduleImportRepository
+import com.personal.schedule.data.import.SchoolScheduleAdapter
 import com.personal.schedule.data.settings.TermSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,6 +20,7 @@ import kotlinx.serialization.json.Json
 
 data class ImportUiState(
     val settings: TermSettings = TermSettings(),
+    val adapter: SchoolScheduleAdapter = GenericSchoolScheduleAdapter,
     val result: ParseResult? = null,
     val parsing: Boolean = false,
     val importing: Boolean = false,
@@ -33,19 +36,26 @@ class ImportViewModel(private val container: AppContainer) : ViewModel() {
     private var parseJob: Job? = null
 
     init {
-        viewModelScope.launch { _state.value = _state.value.copy(settings = container.settingsRepository.settings.first()) }
+        viewModelScope.launch {
+            val loadedSettings = container.settingsRepository.settings.first()
+            _state.value = _state.value.copy(
+                settings = loadedSettings,
+                adapter = repository.adapterFor(loadedSettings.schoolUrl),
+            )
+        }
     }
 
-    fun parseEncodedCapture(encoded: String) {
+    fun parseEncodedCapture(encoded: String, adapter: SchoolScheduleAdapter? = null) {
         parseJob?.cancel()
         val settings = _state.value.settings
+        val selectedAdapter = adapter ?: _state.value.adapter
         _state.value = _state.value.copy(parsing = true, error = null)
         parseJob = viewModelScope.launch {
             val outcome = withContext(Dispatchers.Default) {
                 runCatching {
                     val raw = json.decodeFromString<String>(encoded)
                     val capture = json.decodeFromString<CaptureResult>(raw)
-                    repository.preview(capture, settings)
+                    repository.preview(capture, settings, selectedAdapter)
                 }
             }
             outcome
@@ -55,18 +65,6 @@ class ImportViewModel(private val container: AppContainer) : ViewModel() {
                 .onFailure { error ->
                     _state.value = _state.value.copy(parsing = false, error = "无法解析页面数据：${error.message}")
                 }
-        }
-    }
-
-    fun preview(capture: CaptureResult) {
-        parseJob?.cancel()
-        val settings = _state.value.settings
-        _state.value = _state.value.copy(parsing = true, error = null)
-        parseJob = viewModelScope.launch {
-            val result = withContext(Dispatchers.Default) {
-                repository.preview(capture, settings)
-            }
-            _state.value = _state.value.copy(parsing = false, result = result, error = null)
         }
     }
 

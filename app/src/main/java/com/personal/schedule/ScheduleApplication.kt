@@ -2,6 +2,7 @@ package com.personal.schedule
 
 import android.app.Application
 import com.personal.schedule.data.AppContainer
+import com.personal.schedule.reminder.AppForegroundTracker
 import com.personal.schedule.reminder.ReminderWorkScheduler
 
 class ScheduleApplication : Application() {
@@ -10,7 +11,9 @@ class ScheduleApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
+        val foregroundTracker = AppForegroundTracker()
+        registerActivityLifecycleCallbacks(foregroundTracker)
+        container = AppContainer(this, foregroundTracker)
         ReminderWorkScheduler.ensurePeriodicWork(this)
         ReminderWorkScheduler.enqueueReconcile(this)
     }

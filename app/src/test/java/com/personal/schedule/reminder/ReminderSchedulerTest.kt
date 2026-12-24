@@ -266,8 +266,6 @@ private class InMemoryCourseDao(initial: List<Course> = emptyList()) : CourseDao
     private val items = initial.associateBy { it.id }.toMutableMap()
     private var nextId = (initial.maxOfOrNull { it.id } ?: 0L) + 1L
 
-    override fun searchCourses(keyword: String): Flow<List<Course>> = flowOf(emptyList())
-
     override fun observeAllCourses(): Flow<List<Course>> = flowOf(items.values.toList())
 
     override suspend fun getAllCourses(): List<Course> = items.values.sortedWith(compareBy({ it.dayOfWeek }, { it.startTime }, { it.startSection }))

@@ -4,13 +4,16 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.personal.schedule.data.db.entity.Course
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.temporal.TemporalAdjusters
 
 private val Context.scheduleDataStore by preferencesDataStore(name = "schedule_settings")
 
@@ -18,7 +21,7 @@ data class SectionTime(val section: Int, val start: LocalTime, val end: LocalTim
 
 data class TermSettings(
     val termId: String = "default",
-    val firstWeekMonday: LocalDate = LocalDate.now().with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)),
+    val firstWeekMonday: LocalDate = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)),
     val totalWeeks: Int = 20,
     val reminderMinutes: Int = 15,
     val sectionTimes: List<SectionTime> = defaultSectionTimes,
@@ -183,10 +186,10 @@ fun sectionTimesFor(startSection: Int, endSection: Int, settings: TermSettings):
     return start to end
 }
 
-fun sectionTimesFor(course: com.personal.schedule.data.db.entity.Course, settings: TermSettings): Pair<LocalTime, LocalTime> =
+fun sectionTimesFor(course: Course, settings: TermSettings): Pair<LocalTime, LocalTime> =
     sectionTimesFor(course.startSection, course.endSection, settings)
 
-fun com.personal.schedule.data.db.entity.Course.withConfiguredTimes(settings: TermSettings): com.personal.schedule.data.db.entity.Course {
+fun Course.withConfiguredTimes(settings: TermSettings): Course {
     if (isManual) return this
     val (start, end) = sectionTimesFor(this, settings)
     return copy(startTime = start, endTime = end)

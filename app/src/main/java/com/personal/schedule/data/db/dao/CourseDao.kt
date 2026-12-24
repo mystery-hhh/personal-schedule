@@ -12,9 +12,6 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CourseDao {
-    @Query("SELECT * FROM courses WHERE name LIKE '%' || :keyword || '%' OR teacher LIKE '%' || :keyword || '%' ORDER BY dayOfWeek, startTime")
-    fun searchCourses(keyword: String): Flow<List<Course>>
-
     @Query("SELECT * FROM courses ORDER BY dayOfWeek, startTime, startSection")
     fun observeAllCourses(): Flow<List<Course>>
 

@@ -96,13 +96,42 @@ class ScheduleImportRepositoryTest {
         val importRepository = ScheduleImportRepository(CourseRepository(FakeImportCourseDao()))
         importRepository.commit(emptyList(), settings)
     }
+
+    @Test
+    fun `preview routes to adapter matched by settings url or redirected capture url`() {
+        val customCourse = parsed("定制教务课程", day = 4, start = 5, end = 6)
+        val customAdapter = object : SchoolScheduleAdapter {
+            override fun parse(capture: CaptureResult, settings: TermSettings): ParseResult =
+                ParseResult(courses = listOf(customCourse), warnings = listOf("custom-adapter"))
+        }
+        val repository = ScheduleImportRepository(
+            courseRepository = CourseRepository(FakeImportCourseDao()),
+            adapterForUrl = { url ->
+                if (url.contains("custom-portal.edu.cn")) customAdapter else GenericSchoolScheduleAdapter
+            },
+        )
+
+        val bySettings = repository.preview(
+            capture = CaptureResult(html = "<table></table>"),
+            settings = settings.copy(schoolUrl = "https://custom-portal.edu.cn/login"),
+        )
+        assertEquals(listOf("custom-adapter"), bySettings.warnings)
+        assertEquals("定制教务课程", bySettings.courses.single().name)
+
+        // Simulates SSO login starting at generic URL and redirecting to custom portal URL.
+        val byRedirectedCapture = repository.preview(
+            capture = CaptureResult(html = "<table></table>", url = "https://custom-portal.edu.cn/kb"),
+            settings = settings.copy(schoolUrl = "https://sso.example.edu.cn/login"),
+            adapter = GenericSchoolScheduleAdapter,
+        )
+        assertEquals(listOf("custom-adapter"), byRedirectedCapture.warnings)
+        assertEquals("定制教务课程", byRedirectedCapture.courses.single().name)
+    }
 }
 
 private class FakeImportCourseDao : CourseDao {
     private val items = mutableMapOf<Long, Course>()
     private var nextId = 1L
-
-    override fun searchCourses(keyword: String): Flow<List<Course>> = flowOf(emptyList())
 
     override fun observeAllCourses(): Flow<List<Course>> = flowOf(items.values.toList())
 

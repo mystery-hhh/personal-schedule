@@ -1,6 +1,10 @@
 package com.personal.schedule.data.import
 
+import com.personal.schedule.ui.imports.CourseLink
+import com.personal.schedule.ui.imports.decodeCourseLinks
 import com.personal.schedule.ui.imports.isAllowedImportNavigation
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -50,5 +54,24 @@ class SchoolAdapterTest {
         assertFalse(isAllowedImportNavigation("http", "evil.example.com", "http", "jw.example.edu.cn"))
         assertFalse(isAllowedImportNavigation("file", "", "http", "jw.example.edu.cn"))
         assertFalse(isAllowedImportNavigation("javascript", "", "https", "jw.example.edu.cn"))
+    }
+
+    @Test
+    fun `decodeCourseLinks unwraps WebView double-encoded JSON string and ignores invalid inputs`() {
+        val rawArray = """[{"text":"我的课表","href":"http://jw.example.edu.cn/jsxsd/xskb/xskb_list.do"},{"text":"空链接","href":""}]"""
+        val webViewEncoded = Json.encodeToString(rawArray)
+
+        assertEquals(
+            listOf(CourseLink("我的课表", "http://jw.example.edu.cn/jsxsd/xskb/xskb_list.do")),
+            decodeCourseLinks(webViewEncoded),
+        )
+        assertEquals(
+            listOf(CourseLink("我的课表", "http://jw.example.edu.cn/jsxsd/xskb/xskb_list.do")),
+            decodeCourseLinks(rawArray),
+        )
+        assertTrue(decodeCourseLinks("null").isEmpty())
+        assertTrue(decodeCourseLinks(null).isEmpty())
+        assertTrue(decodeCourseLinks("\"[]\"").isEmpty())
+        assertTrue(decodeCourseLinks("\"not-json\"").isEmpty())
     }
 }

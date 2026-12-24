@@ -23,7 +23,7 @@ object ScheduleParser {
         val objects = result.responses.flatMap { response ->
             runCatching { json.parseToJsonElement(response.body) }.getOrNull()?.let { findCourseObjects(it) }.orEmpty()
         }
-        val parsed = objects.mapNotNull { parseObject(it, settings) }
+        val parsed = objects.mapNotNull(::parseObject)
         val unique = parsed.distinctBy { it.sourceKey }
         if (unique.isNotEmpty()) {
             if (parsed.size > unique.size) warnings += "已合并 ${parsed.size - unique.size} 条重复课程"
@@ -32,7 +32,7 @@ object ScheduleParser {
             return ParseResult(unique, warnings, complete = parsed.size == objects.size)
         }
         if (result.html.isNotBlank()) {
-            val html = HtmlScheduleParser.parse(result.html, settings)
+            val html = HtmlScheduleParser.parse(result.html)
             if (html.courses.isNotEmpty()) {
                 val htmlWarnings = html.warnings + listOfNotNull(missingSectionWarning(html.courses, settings))
                 return html.copy(warnings = htmlWarnings)
@@ -54,7 +54,7 @@ object ScheduleParser {
         return emptyList()
     }
 
-    private fun parseObject(obj: JsonObject, settings: TermSettings): ParsedCourse? {
+    private fun parseObject(obj: JsonObject): ParsedCourse? {
         val name = text(obj, nameKeys) ?: return null
         val day = number(obj, dayKeys)?.toInt() ?: chineseDay(text(obj, dayKeys)) ?: return null
         if (day !in 1..7) return null
@@ -178,12 +178,15 @@ object ScheduleParser {
         return null
     }
     private fun number(obj: JsonObject, keys: List<String>): Int? = text(obj, keys)?.toIntOrNull()
-    fun colorFor(value: String): Int = when ((value.hashCode() and Int.MAX_VALUE) % 6) {
-        0 -> 0xFF5B6FA8.toInt()
-        1 -> 0xFF8B5F8D.toInt()
-        2 -> 0xFF3F7D73.toInt()
-        3 -> 0xFFB06A4F.toInt()
-        4 -> 0xFF6D7B46.toInt()
-        else -> 0xFF54758F.toInt()
-    }
+    val courseColorPalette = listOf(
+        0xFF5B6FA8.toInt(),
+        0xFF8B5F8D.toInt(),
+        0xFF3F7D73.toInt(),
+        0xFFB06A4F.toInt(),
+        0xFF6D7B46.toInt(),
+        0xFF54758F.toInt(),
+    )
+
+    fun colorFor(value: String): Int =
+        courseColorPalette[(value.hashCode() and Int.MAX_VALUE) % courseColorPalette.size]
 }

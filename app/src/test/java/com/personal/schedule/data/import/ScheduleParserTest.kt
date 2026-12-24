@@ -1,16 +1,17 @@
 package com.personal.schedule.data.import
 
+import com.personal.schedule.data.settings.TermSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlinx.serialization.json.Json
+import java.time.LocalTime
 
 class ScheduleParserTest {
     @Test
     fun `parses common Chinese JSON course fields`() {
         val body = """{"rows":[{"kcmc":"高等数学","xm":"张老师","cdmc":"A101","xq":1,"djjc":"1-2","zcd":"1,2,3,5,6"}]}"""
         val capture = CaptureResult(responses = listOf(CapturedResponse(contentType = "application/json", body = body)))
-        val result = ScheduleParser.parse(capture, com.personal.schedule.data.settings.TermSettings())
+        val result = ScheduleParser.parse(capture, TermSettings())
         assertEquals(1, result.courses.size)
         val course = result.courses.single()
         assertEquals("高等数学", course.name)
@@ -27,7 +28,7 @@ class ScheduleParserTest {
 
     @Test
     fun `empty capture reports useful warning`() {
-        val result = ScheduleParser.parse(CaptureResult(), com.personal.schedule.data.settings.TermSettings())
+        val result = ScheduleParser.parse(CaptureResult(), TermSettings())
         assertTrue(result.courses.isEmpty())
         assertTrue(result.warnings.isNotEmpty())
     }
@@ -53,7 +54,7 @@ class ScheduleParserTest {
               </tr>
             </table>
         """.trimIndent()
-        val result = ScheduleParser.parse(CaptureResult(html = html), com.personal.schedule.data.settings.TermSettings())
+        val result = ScheduleParser.parse(CaptureResult(html = html), TermSettings())
         assertEquals(4, result.courses.size)
         val english = result.courses.single { it.name == "大学英语A" }
         assertEquals(1, english.dayOfWeek)
@@ -70,7 +71,7 @@ class ScheduleParserTest {
     @Test
     fun `evening 11-12 imported course uses evening times without warning under default settings`() {
         val body = """{"rows":[{"kcmc":"大学音乐鉴赏","xm":"周老师","cdmc":"报告厅","xq":4,"djjc":"11-12","zcd":"1-8"}]}"""
-        val settings = com.personal.schedule.data.settings.TermSettings()
+        val settings = TermSettings()
         val result = ScheduleParser.parse(
             CaptureResult(responses = listOf(CapturedResponse(contentType = "application/json", body = body))),
             settings,
@@ -78,13 +79,13 @@ class ScheduleParserTest {
         assertEquals(1, result.courses.size)
         assertTrue(result.warnings.isEmpty())
         val entity = ScheduleParser.toCourse(result.courses.single(), settings)
-        assertEquals(java.time.LocalTime.of(19, 0), entity.startTime)
-        assertEquals(java.time.LocalTime.of(20, 40), entity.endTime)
+        assertEquals(LocalTime.of(19, 0), entity.startTime)
+        assertEquals(LocalTime.of(20, 40), entity.endTime)
     }
 
     @Test
     fun `unconfigured sections warn during JSON and HTML import without blocking import`() {
-        val settings = com.personal.schedule.data.settings.TermSettings()
+        val settings = TermSettings()
         val jsonBody = """{"rows":[{"kcmc":"深夜实验","xm":"陈老师","cdmc":"实验楼","xq":5,"djjc":"13-14","zcd":"1-4"}]}"""
         val jsonResult = ScheduleParser.parse(
             CaptureResult(responses = listOf(CapturedResponse(contentType = "application/json", body = jsonBody))),
@@ -93,8 +94,8 @@ class ScheduleParserTest {
         assertTrue(jsonResult.complete)
         assertTrue(jsonResult.warnings.any { it.contains("13、14") })
         val entity = ScheduleParser.toCourse(jsonResult.courses.single(), settings)
-        assertEquals(java.time.LocalTime.of(20, 50), entity.startTime)
-        assertEquals(java.time.LocalTime.of(22, 30), entity.endTime)
+        assertEquals(LocalTime.of(20, 50), entity.startTime)
+        assertEquals(LocalTime.of(22, 30), entity.endTime)
 
         val html = """
             <table>
@@ -147,7 +148,7 @@ class ScheduleParserTest {
         """.trimIndent()
         val result = ScheduleParser.parse(
             CaptureResult(html = html),
-            com.personal.schedule.data.settings.TermSettings(),
+            TermSettings(),
         )
         assertEquals(3, result.courses.size)
         val python = result.courses.single { it.dayOfWeek == 1 }
@@ -182,7 +183,7 @@ class ScheduleParserTest {
         """.trimIndent()
         val result = ScheduleParser.parse(
             CaptureResult(html = html),
-            com.personal.schedule.data.settings.TermSettings(),
+            TermSettings(),
         )
         assertEquals(3, result.courses.size)
 
@@ -217,7 +218,7 @@ class ScheduleParserTest {
         """.trimIndent()
         val result = ScheduleParser.parse(
             CaptureResult(html = html),
-            com.personal.schedule.data.settings.TermSettings(),
+            TermSettings(),
         )
         assertEquals(1, result.courses.size)
         val ds = result.courses.single()
@@ -225,5 +226,15 @@ class ScheduleParserTest {
         assertEquals(2, ds.dayOfWeek)
         assertEquals(3, ds.startSection)
         assertEquals(4, ds.endSection)
+    }
+
+    @Test
+    fun `colorFor always selects deterministically from courseColorPalette`() {
+        val sampleNames = listOf("高等数学", "大学英语", "Python 程序设计", "线性代数", "体育", "数据结构")
+        sampleNames.forEach { name ->
+            val color = ScheduleParser.colorFor(name)
+            assertTrue(color in ScheduleParser.courseColorPalette)
+            assertEquals(color, ScheduleParser.colorFor(name))
+        }
     }
 }

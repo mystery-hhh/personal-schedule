@@ -1,8 +1,11 @@
 package com.personal.schedule.ui.settings
 
+import android.Manifest
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -19,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -85,20 +89,20 @@ fun SettingsScreen() {
             Text(
                 if (currentWeek in 1..state.totalWeeks) "今天：${LocalDate.now()} · 第 $currentWeek 周"
                 else "今天：${LocalDate.now()} · 当前不在教学周内",
-                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium,
             )
             if (!state.termConfigured) {
                 Text(
                     "尚未保存开学日期，请核对下方「第一周周一」并点击保存设置",
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.error,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
             SettingsField("第一周周一（yyyy-MM-dd）", firstDate) { firstDate = it }
             SettingsField("总周数", totalWeeks) { totalWeeks = it }
             SettingsField("提前提醒分钟数", reminderMinutes) { reminderMinutes = it }
             SettingsField("学校教务系统网址", schoolUrl) { schoolUrl = it }
-            Text("节次时间（共 ${sectionInputs.size} 节）", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+            Text("节次时间（共 ${sectionInputs.size} 节）", style = MaterialTheme.typography.titleSmall)
             sectionInputs.forEachIndexed { index, item ->
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -167,40 +171,88 @@ fun SettingsScreen() {
                     Text("删除第 ${sectionInputs.lastOrNull()?.section ?: 1} 节")
                 }
             }
-            Button(onClick = {
-                val date = runCatching { LocalDate.parse(firstDate) }.getOrNull()
-                val weeks = totalWeeks.toIntOrNull()
-                val minutes = reminderMinutes.toIntOrNull()
-                val sections = sectionInputs.map { item ->
-                    val start = runCatching { LocalTime.parse(item.start.trim()) }.getOrNull()
-                    val end = runCatching { LocalTime.parse(item.end.trim()) }.getOrNull()
-                    if (start == null || end == null || !end.isAfter(start)) null
-                    else SectionTime(item.section, start, end)
-                }
-                if (date == null || date.dayOfWeek.value != 1) message = "开学日期必须是周一"
-                else if (weeks == null || weeks !in 1..30) message = "总周数应为 1-30"
-                else if (minutes == null || minutes !in 0..120) message = "提前时间应为 0-120 分钟"
-                else if (sections.isEmpty() || sections.any { it == null }) message = "节次时间格式应为 HH:mm，且结束时间必须晚于开始时间"
-                else if (schoolUrl.isNotBlank() && runCatching { Uri.parse(schoolUrl) }.getOrNull()?.let { it.scheme !in setOf("http", "https") || it.host.isNullOrBlank() } != false) message = "请输入完整的 http:// 或 https:// 官网地址"
-                else vm.save(TermSettings(termId = state.termId, firstWeekMonday = date, totalWeeks = weeks, reminderMinutes = minutes, sectionTimes = sections.filterNotNull(), schoolUrl = schoolUrl))
-            }, modifier = Modifier.fillMaxSize()) { Text("保存设置") }
-            OutlinedButton(onClick = { navController.navigate(Routes.IMPORT) }, modifier = Modifier.fillMaxSize()) { Text("从官网导入课程") }
+            Button(
+                onClick = {
+                    val date = runCatching { LocalDate.parse(firstDate) }.getOrNull()
+                    val weeks = totalWeeks.toIntOrNull()
+                    val minutes = reminderMinutes.toIntOrNull()
+                    val sections = sectionInputs.map { item ->
+                        val start = runCatching { LocalTime.parse(item.start.trim()) }.getOrNull()
+                        val end = runCatching { LocalTime.parse(item.end.trim()) }.getOrNull()
+                        if (start == null || end == null || !end.isAfter(start)) null
+                        else SectionTime(item.section, start, end)
+                    }
+                    val validationError = when {
+                        date == null || date.dayOfWeek.value != 1 -> "开学日期必须是周一"
+                        weeks == null || weeks !in 1..30 -> "总周数应为 1-30"
+                        minutes == null || minutes !in 0..120 -> "提前时间应为 0-120 分钟"
+                        sections.isEmpty() || sections.any { it == null } -> "节次时间格式应为 HH:mm，且结束时间必须晚于开始时间"
+                        !isValidSchoolUrl(schoolUrl) -> "请输入完整的 http:// 或 https:// 官网地址"
+                        else -> null
+                    }
+                    if (validationError != null) {
+                        message = validationError
+                    } else {
+                        vm.save(
+                            TermSettings(
+                                termId = state.termId,
+                                firstWeekMonday = date!!,
+                                totalWeeks = weeks!!,
+                                reminderMinutes = minutes!!,
+                                sectionTimes = sections.filterNotNull(),
+                                schoolUrl = schoolUrl,
+                            ),
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("保存设置") }
+            OutlinedButton(onClick = { navController.navigate(Routes.IMPORT) }, modifier = Modifier.fillMaxWidth()) { Text("从官网导入课程") }
             if (Build.VERSION.SDK_INT >= 33) {
-                val granted = ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                 Text("通知权限：${if (granted) "已开启" else "未开启"}")
-                if (!granted) Button(onClick = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }, modifier = Modifier.fillMaxSize()) { Text("开启通知权限") }
+                if (!granted) {
+                    Button(
+                        onClick = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("开启通知权限") }
+                }
             }
             if (Build.VERSION.SDK_INT >= 31) {
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 val allowed = alarmManager.canScheduleExactAlarms()
                 Text("精确闹钟权限：${if (allowed) "已开启" else "未开启，提醒可能延迟"}")
-                if (!allowed) Button(onClick = {
-                    context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
-                }, modifier = Modifier.fillMaxSize()) { Text("开启精确闹钟权限") }
+                if (!allowed) {
+                    Button(
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("开启精确闹钟权限") }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 34) {
+                val notificationManager = context.getSystemService(NotificationManager::class.java)
+                val allowed = notificationManager?.canUseFullScreenIntent() == true
+                Text("锁屏弹窗权限：${if (allowed) "已开启" else "未开启，锁屏时仅显示横幅通知"}")
+                if (!allowed) {
+                    Button(
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("开启锁屏弹窗权限") }
+                }
             }
             if (message.isNotBlank()) Text(message)
         }
     }
+}
+
+private fun isValidSchoolUrl(url: String): Boolean {
+    if (url.isBlank()) return true
+    val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    return parsed.scheme in setOf("http", "https") && !parsed.host.isNullOrBlank()
 }
 
 @Composable

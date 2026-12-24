@@ -12,6 +12,7 @@ import com.personal.schedule.domain.TermCalculator
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -31,6 +32,7 @@ class ReminderScheduler internal constructor(
         database: AppDatabase,
         settingsRepository: SettingsRepository,
         alarmScheduler: AlarmScheduler,
+        foregroundTracker: AppForegroundTracker? = null,
     ) : this(
         courseDao = database.courseDao(),
         reminderDao = database.reminderDao(),
@@ -38,7 +40,11 @@ class ReminderScheduler internal constructor(
         alarmDriver = alarmScheduler,
         notifierProvider = {
             val helper = NotificationHelper(alarmScheduler.context)
-            ReminderNotifier(helper::notify)
+            ReminderAlertDispatcher(
+                isAppInForeground = { foregroundTracker?.isAppInForeground(alarmScheduler.context) == true },
+                onForegroundAlert = ReminderAlertBus::enqueue,
+                onBackgroundNotify = { alert, course -> helper.notify(alert.recordId, course) },
+            )
         },
     )
 
@@ -48,7 +54,7 @@ class ReminderScheduler internal constructor(
         val settings = readSettings()
         reminderDao.deleteOldRecords(now - DAY_MILLIS)
         val courses = courseDao.getAllCourses().map { it.withConfiguredTimes(settings) }
-        val today = java.time.Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate()
+        val today = Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate()
         val horizonMillis = today.plusDays(15).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val existing = reminderDao.getRecordsBetween(now - DAY_MILLIS, horizonMillis)
         val desired = TermCalculator.upcomingOccurrences(
