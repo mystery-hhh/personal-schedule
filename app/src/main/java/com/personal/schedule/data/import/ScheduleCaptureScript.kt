@@ -8,28 +8,6 @@ object ScheduleCaptureScript {
     private val script = """
         (function () {
           if (location.hostname !== '__SCHOOL_HOST__') return;
-          window.login = window.login || function () {};
-          if (typeof window.encodeInp !== 'function') {
-            window.encodeInp = function (input) {
-              var keyStr = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
-              var output = '';
-              var chr1, chr2, chr3, enc1, enc2, enc3, enc4;
-              var i = 0;
-              do {
-                chr1 = input.charCodeAt(i++);
-                chr2 = input.charCodeAt(i++);
-                chr3 = input.charCodeAt(i++);
-                enc1 = chr1 >> 2;
-                enc2 = ((chr1 & 3) << 4) | (chr2 >> 4);
-                enc3 = ((chr2 & 15) << 2) | (chr3 >> 6);
-                enc4 = chr3 & 63;
-                if (isNaN(chr2)) { enc3 = enc4 = ''; }
-                else if (isNaN(chr3)) { enc4 = ''; }
-                output += keyStr.charAt(enc1) + keyStr.charAt(enc2) + keyStr.charAt(enc3) + keyStr.charAt(enc4);
-              } while (i < input.length);
-              return output;
-            };
-          }
           if (window.__personalScheduleCaptureInstalled) return;
           window.__personalScheduleCaptureInstalled = true;
           var entries = [];
@@ -98,55 +76,20 @@ object ScheduleCaptureScript {
         })();
     """.trimIndent()
 
-    fun install(webView: WebView, schoolHost: String, allowedOrigin: String) {
+    fun install(webView: WebView, schoolHost: String, allowedOrigin: String, extraScript: String? = null) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(webView, scriptForHost(schoolHost), setOf(allowedOrigin))
+            WebViewCompat.addDocumentStartJavaScript(webView, buildScript(schoolHost, extraScript), setOf(allowedOrigin))
         }
     }
 
-    fun installNow(webView: WebView, schoolHost: String) {
-        webView.evaluateJavascript(scriptForHost(schoolHost), null)
+    fun installNow(webView: WebView, schoolHost: String, extraScript: String? = null) {
+        webView.evaluateJavascript(buildScript(schoolHost, extraScript), null)
     }
 
-    private fun scriptForHost(schoolHost: String): String =
-        script.replace("__SCHOOL_HOST__", schoolHost.replace("'", "").replace("\\", ""))
-
-    const val CAPTURE = """
-        (function () {
-          var pages = [];
-          var responses = [];
-          var seen = [];
-          function collect(win, depth) {
-            if (!win || depth > 5) return;
-            var doc = win.document;
-            var url = '';
-            var html = '';
-            try { url = doc.location.href; } catch (error) {}
-            try { html = doc.documentElement ? doc.documentElement.outerHTML : ''; } catch (error) {}
-            pages.push({url: url, html: html});
-            try {
-              if (win.__personalScheduleCaptureEntries) responses = responses.concat(win.__personalScheduleCaptureEntries);
-            } catch (error) {}
-            try {
-              var frames = win.frames || [];
-              for (var i = 0; i < frames.length; i++) {
-                var frame = frames[i];
-                var frameUrl = '';
-                try { frameUrl = frame.location.href; } catch (error) {}
-                if (frameUrl && seen.indexOf(frameUrl) >= 0) continue;
-                if (frameUrl) seen.push(frameUrl);
-                collect(frame, depth + 1);
-              }
-            } catch (error) {}
-          }
-          collect(window, 0);
-          var htmlParts = [];
-          for (var j = 0; j < pages.length; j++) {
-            htmlParts.push('<!-- frame ' + (j + 1) + ': ' + pages[j].url + ' -->\n' + pages[j].html);
-          }
-          return JSON.stringify({responses: responses, html: htmlParts.join('\n'), url: location.href});
-        })()
-    """
+    internal fun buildScript(schoolHost: String, extraScript: String? = null): String {
+        val core = script.replace("__SCHOOL_HOST__", schoolHost.replace("'", "").replace("\\", ""))
+        return if (extraScript.isNullOrBlank()) core else "$extraScript\n$core"
+    }
 
     const val DRAIN = """
         (function () {

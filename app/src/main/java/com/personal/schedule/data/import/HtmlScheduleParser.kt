@@ -18,6 +18,13 @@ object HtmlScheduleParser {
         "^(?:[A-Za-z]-?\\d{2,4}|\\d{1,3}(?:-\\d{1,3}){1,2}(?:机房|楼|教室)?|[^\\s]{0,20}(?:楼|机房|教室|实验室))$",
     )
 
+    private data class PlacedCell(
+        val column: Int,
+        val colspan: Int,
+        val rowspan: Int,
+        val cell: Element,
+    )
+
     fun parse(html: String, settings: TermSettings): ParseResult {
         val courses = mutableListOf<ParsedCourse>()
         val warnings = mutableListOf<String>()
@@ -26,31 +33,44 @@ object HtmlScheduleParser {
         document.select("table").forEach tableLoop@{ table ->
             val rows = table.select("tr")
             val headerIndex = rows.indexOfFirst { row ->
-                row.select("th,td").count { dayFromHeader(it.text()) != null } >= 3
+                directCells(row).count { dayFromHeader(it.text()) != null } >= 3
             }
             if (headerIndex < 0) return@tableLoop
-            val dayColumns = buildDayColumns(rows[headerIndex])
+            val remainingRowSpans = mutableMapOf<Int, Int>()
+            for (i in 0 until headerIndex) {
+                placeRowCells(rows[i], remainingRowSpans)
+            }
+            val headerCells = placeRowCells(rows[headerIndex], remainingRowSpans)
+            val dayColumns = buildDayColumns(headerCells)
             if (dayColumns.size < 3) return@tableLoop
             rows.drop(headerIndex + 1).forEach { row ->
-                val cells = row.select("th,td")
-                if (cells.isEmpty()) return@forEach
-                val sectionMatch = rowSectionPattern.find(cells.first().text())
-                val explicitRanges = cells.drop(1).flatMap { cell ->
-                    weekSectionPattern.findAll(cell.text()).mapNotNull { match ->
-                        val start = match.groupValues[3].toIntOrNull() ?: match.groupValues[5].toIntOrNull()
-                        val end = match.groupValues[4].toIntOrNull() ?: match.groupValues[6].toIntOrNull()
-                        if (start != null && end != null) start..end else null
+                val placedCells = placeRowCells(row, remainingRowSpans)
+                if (placedCells.isEmpty()) return@forEach
+                val sectionMatch = placedCells
+                    .filter { it.column !in dayColumns }
+                    .firstNotNullOfOrNull { rowSectionPattern.find(it.cell.text()) }
+                val explicitRanges = placedCells
+                    .filter { it.column in dayColumns }
+                    .flatMap { placed ->
+                        weekSectionPattern.findAll(placed.cell.text()).mapNotNull { match ->
+                            val start = match.groupValues[3].toIntOrNull() ?: match.groupValues[5].toIntOrNull()
+                            val end = match.groupValues[4].toIntOrNull() ?: match.groupValues[6].toIntOrNull()
+                            if (start != null && end != null) start..end else null
+                        }
                     }
-                }
                 val defaultRange = explicitRanges.minByOrNull { it.first }
                 val rowStart = defaultRange?.first ?: sectionMatch?.groupValues?.get(1)?.toIntOrNull()
                 val rowEnd = defaultRange?.last ?: sectionMatch?.groupValues?.get(2)?.toIntOrNull() ?: rowStart
-                var column = 0
-                cells.forEach { cell ->
-                    val colspan = cell.attr("colspan").toIntOrNull()?.coerceIn(1, 7) ?: 1
-                    val day = dayColumns[column]
-                    if (day != null && colspan == 1) parseCourseCell(cell, day, rowStart, rowEnd, courses)
-                    column += colspan
+                placedCells.forEach { placed ->
+                    val day = dayColumns[placed.column]
+                    if (day != null && placed.colspan == 1) {
+                        val effectiveRowEnd = if (rowStart != null && placed.rowspan > 1) {
+                            maxOf(rowEnd ?: rowStart, rowStart + placed.rowspan - 1)
+                        } else {
+                            rowEnd
+                        }
+                        parseCourseCell(placed.cell, day, rowStart, effectiveRowEnd, courses)
+                    }
                 }
             }
         }
@@ -58,15 +78,45 @@ object HtmlScheduleParser {
         return ParseResult(courses.distinctBy { it.sourceKey }, warnings)
     }
 
-    private fun buildDayColumns(header: Element): Map<Int, Int> {
-        val result = mutableMapOf<Int, Int>()
+    private fun directCells(row: Element): List<Element> =
+        row.children().filter { it.tagName().equals("td", ignoreCase = true) || it.tagName().equals("th", ignoreCase = true) }
+
+    private fun placeRowCells(row: Element, remainingRowSpans: MutableMap<Int, Int>): List<PlacedCell> {
+        val cells = directCells(row)
+        val placedCells = mutableListOf<PlacedCell>()
         var column = 0
-        header.select("th,td").forEach { cell ->
-            val colspan = cell.attr("colspan").toIntOrNull()?.coerceIn(1, 7) ?: 1
-            dayFromHeader(cell.text())?.let { day ->
-                repeat(colspan) { offset -> result[column + offset] = day }
+        cells.forEach { cell ->
+            while ((remainingRowSpans[column] ?: 0) > 0) {
+                column++
             }
+            val colspan = cell.attr("colspan").toIntOrNull()?.coerceIn(1, 20) ?: 1
+            val rowspan = cell.attr("rowspan").toIntOrNull()?.coerceIn(1, 20) ?: 1
+            placedCells += PlacedCell(column, colspan, rowspan, cell)
             column += colspan
+        }
+        val nextRowSpans = mutableMapOf<Int, Int>()
+        remainingRowSpans.forEach { (col, remaining) ->
+            if (remaining > 1) nextRowSpans[col] = remaining - 1
+        }
+        placedCells.forEach { placed ->
+            if (placed.rowspan > 1) {
+                repeat(placed.colspan) { offset ->
+                    val col = placed.column + offset
+                    nextRowSpans[col] = maxOf(nextRowSpans[col] ?: 0, placed.rowspan - 1)
+                }
+            }
+        }
+        remainingRowSpans.clear()
+        remainingRowSpans.putAll(nextRowSpans)
+        return placedCells
+    }
+
+    private fun buildDayColumns(headerCells: List<PlacedCell>): Map<Int, Int> {
+        val result = mutableMapOf<Int, Int>()
+        headerCells.forEach { placed ->
+            dayFromHeader(placed.cell.text())?.let { day ->
+                repeat(placed.colspan) { offset -> result[placed.column + offset] = day }
+            }
         }
         return result
     }
@@ -160,10 +210,8 @@ object HtmlScheduleParser {
     }
 
     private fun extractNameAndTeacher(lines: List<String>): Pair<String, String> {
-        val firstParts = lines.first().split(Regex("\\s+")).filter(String::isNotEmpty)
-        val name = firstParts.firstOrNull().orEmpty()
-        val teacher = lines.drop(1).firstOrNull { !looksLikeRoom(it) && !hasWeekSection(it) }?.trim()
-            ?: firstParts.drop(1).firstOrNull().orEmpty()
+        val name = lines.firstOrNull()?.trim().orEmpty()
+        val teacher = lines.drop(1).firstOrNull { !looksLikeRoom(it) && !hasWeekSection(it) }?.trim().orEmpty()
         return name to teacher
     }
 
