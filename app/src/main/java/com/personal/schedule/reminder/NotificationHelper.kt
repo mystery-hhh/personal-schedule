@@ -64,8 +64,8 @@ class NotificationHelper(private val context: Context) {
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
-        runCatching { manager.notify(recordId, notification) }
-        return manager.areNotificationsEnabled()
+        val posted = runCatching { manager.notify(recordId, notification) }.isSuccess
+        return posted && manager.areNotificationsEnabled()
     }
 
     companion object {
